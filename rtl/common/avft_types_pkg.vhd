@@ -3,6 +3,7 @@ use ieee.std_logic_1164.all;
 
 package avft_types_pkg is
     subtype system_mode_t is std_logic_vector(3 downto 0);
+    subtype result_quality_t is std_logic_vector(1 downto 0);
 
     constant MODE_INITIALISING      : system_mode_t := "0000";
     constant MODE_TRIPLEX_NOMINAL   : system_mode_t := "0001";
@@ -17,4 +18,9 @@ package avft_types_pkg is
     constant REPLICA_D_ID : std_logic_vector(1 downto 0) := "11";
 
     constant INITIAL_ACTIVE_MASK : std_logic_vector(3 downto 0) := "0111";
+
+    constant RESULT_QUALITY_NOMINAL  : result_quality_t := "00";
+    constant RESULT_QUALITY_DEGRADED : result_quality_t := "01";
+    constant RESULT_QUALITY_INVALID  : result_quality_t := "10";
+    constant RESULT_QUALITY_RESERVED : result_quality_t := "11";
 end package avft_types_pkg;
