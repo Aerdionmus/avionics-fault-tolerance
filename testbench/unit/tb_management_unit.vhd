@@ -9,7 +9,7 @@ end entity tb_management_unit;
 architecture test of tb_management_unit is
     type management_inputs_t is record
         transaction_close            : std_logic;
-        consensus_mask               : std_logic_vector(2 downto 0);
+        agreement_mask               : std_logic_vector(3 downto 0);
         outlier_id_valid             : std_logic;
         outlier_id                   : std_logic_vector(1 downto 0);
         isolation_request            : std_logic;
@@ -27,43 +27,70 @@ architecture test of tb_management_unit is
     end record expected_state_t;
 
     constant NO_INPUTS : management_inputs_t := (
-        '0', "000", '0', REPLICA_A_ID, '0', REPLICA_A_ID, '0', '0'
+        '0', "0000", '0', REPLICA_A_ID, '0', REPLICA_A_ID, '0', '0'
     );
     constant OUTLIER_A_INPUTS : management_inputs_t := (
-        '1', "110", '1', REPLICA_A_ID, '0', REPLICA_A_ID, '0', '0'
+        '1', "0110", '1', REPLICA_A_ID, '0', REPLICA_A_ID, '0', '0'
     );
     constant OUTLIER_B_INPUTS : management_inputs_t := (
-        '1', "101", '1', REPLICA_B_ID, '0', REPLICA_A_ID, '0', '0'
+        '1', "0101", '1', REPLICA_B_ID, '0', REPLICA_A_ID, '0', '0'
     );
     constant OUTLIER_C_INPUTS : management_inputs_t := (
-        '1', "011", '1', REPLICA_C_ID, '0', REPLICA_A_ID, '0', '0'
+        '1', "0011", '1', REPLICA_C_ID, '0', REPLICA_A_ID, '0', '0'
     );
     constant CLEAN_INPUTS : management_inputs_t := (
-        '1', "111", '0', REPLICA_A_ID, '0', REPLICA_A_ID, '0', '0'
+        '1', "0111", '0', REPLICA_A_ID, '0', REPLICA_A_ID, '0', '0'
     );
     constant NO_CONSENSUS_INPUTS : management_inputs_t := (
-        '1', "000", '0', REPLICA_A_ID, '0', REPLICA_A_ID, '0', '0'
+        '1', "0000", '0', REPLICA_A_ID, '0', REPLICA_A_ID, '0', '0'
     );
     constant ISOLATE_A_INPUTS : management_inputs_t := (
-        '1', "110", '1', REPLICA_A_ID, '1', REPLICA_A_ID, '0', '0'
+        '1', "0110", '1', REPLICA_A_ID, '1', REPLICA_A_ID, '0', '0'
     );
     constant ISOLATE_B_INPUTS : management_inputs_t := (
-        '1', "101", '1', REPLICA_B_ID, '1', REPLICA_B_ID, '0', '0'
+        '1', "0101", '1', REPLICA_B_ID, '1', REPLICA_B_ID, '0', '0'
     );
     constant ISOLATE_C_INPUTS : management_inputs_t := (
-        '1', "011", '1', REPLICA_C_ID, '1', REPLICA_C_ID, '0', '0'
+        '1', "0011", '1', REPLICA_C_ID, '1', REPLICA_C_ID, '0', '0'
     );
     constant ISOLATE_D_INPUTS : management_inputs_t := (
-        '1', "000", '0', REPLICA_A_ID, '1', REPLICA_D_ID, '0', '0'
+        '1', "0000", '0', REPLICA_A_ID, '1', REPLICA_D_ID, '0', '0'
     );
     constant QUALIFY_INPUTS : management_inputs_t := (
-        '1', "000", '0', REPLICA_A_ID, '0', REPLICA_A_ID, '1', '0'
+        '1', "0000", '0', REPLICA_A_ID, '0', REPLICA_A_ID, '1', '0'
     );
     constant PROMOTION_INPUTS : management_inputs_t := (
-        '1', "000", '0', REPLICA_A_ID, '0', REPLICA_A_ID, '1', '1'
+        '1', "0000", '0', REPLICA_A_ID, '0', REPLICA_A_ID, '1', '1'
     );
     constant INVALID_PROMOTION_INPUTS : management_inputs_t := (
-        '1', "000", '0', REPLICA_A_ID, '0', REPLICA_A_ID, '1', '1'
+        '1', "0000", '0', REPLICA_A_ID, '0', REPLICA_A_ID, '1', '1'
+    );
+    constant CLEAN_BC_INPUTS : management_inputs_t := (
+        '1', "0110", '0', REPLICA_A_ID, '0', REPLICA_A_ID, '0', '0'
+    );
+    constant CLEAN_AC_INPUTS : management_inputs_t := (
+        '1', "0101", '0', REPLICA_A_ID, '0', REPLICA_A_ID, '0', '0'
+    );
+    constant CLEAN_AB_INPUTS : management_inputs_t := (
+        '1', "0011", '0', REPLICA_A_ID, '0', REPLICA_A_ID, '0', '0'
+    );
+    constant RECOVERED_CLEAN_INPUTS : management_inputs_t := (
+        '1', "1110", '0', REPLICA_A_ID, '0', REPLICA_A_ID, '0', '0'
+    );
+    constant RECOVERED_NO_CONSENSUS_INPUTS : management_inputs_t := (
+        '1', "0000", '0', REPLICA_A_ID, '0', REPLICA_A_ID, '0', '0'
+    );
+    constant RECOVERED_D_OUTLIER_INPUTS : management_inputs_t := (
+        '1', "0110", '1', REPLICA_D_ID, '0', REPLICA_A_ID, '0', '0'
+    );
+    constant RECOVERED_C_OUTLIER_INPUTS : management_inputs_t := (
+        '1', "1010", '1', REPLICA_C_ID, '0', REPLICA_A_ID, '0', '0'
+    );
+    constant RECOVERED_B_OUTLIER_INPUTS : management_inputs_t := (
+        '1', "1100", '1', REPLICA_B_ID, '0', REPLICA_A_ID, '0', '0'
+    );
+    constant RECOVERED_ISOLATION_INPUTS : management_inputs_t := (
+        '1', "1010", '1', REPLICA_C_ID, '1', REPLICA_C_ID, '0', '0'
     );
 
     constant RESET_STATE : expected_state_t := (
@@ -184,7 +211,7 @@ begin
             clk                          => clk,
             rst_n                        => rst_n,
             transaction_close            => controls.transaction_close,
-            consensus_mask               => controls.consensus_mask,
+            agreement_mask               => controls.agreement_mask,
             outlier_id_valid             => controls.outlier_id_valid,
             outlier_id                   => controls.outlier_id,
             isolation_request            => controls.isolation_request,
@@ -274,6 +301,14 @@ begin
             ISOLATE_A_INPUTS, '0', DEGRADED_A_STATE, clk, controls
         );
         run_case(
+            "degraded B/C clean agreement",
+            CLEAN_BC_INPUTS, '0', DEGRADED_A_STATE, clk, controls
+        );
+        run_case(
+            "degraded B/C no consensus",
+            NO_CONSENSUS_INPUTS, '0', DEGRADED_A_STATE, clk, controls
+        );
+        run_case(
             "repeated isolation rejected in degraded mode",
             ISOLATE_B_INPUTS, '0', DEGRADED_A_STATE, clk, controls
         );
@@ -284,6 +319,30 @@ begin
         run_case(
             "promotion look-ahead and same-edge commit",
             PROMOTION_INPUTS, '1', RECOVERED_A_STATE, clk, controls
+        );
+        run_case(
+            "recovered B/C/D clean agreement",
+            RECOVERED_CLEAN_INPUTS, '0', RECOVERED_A_STATE, clk, controls
+        );
+        run_case(
+            "recovered B/C/D no consensus",
+            RECOVERED_NO_CONSENSUS_INPUTS, '0', RECOVERED_A_STATE, clk, controls
+        );
+        run_case(
+            "recovered D outlier does not isolate",
+            RECOVERED_D_OUTLIER_INPUTS, '0', RECOVERED_A_STATE, clk, controls
+        );
+        run_case(
+            "recovered C outlier does not isolate",
+            RECOVERED_C_OUTLIER_INPUTS, '0', RECOVERED_A_STATE, clk, controls
+        );
+        run_case(
+            "recovered B outlier does not isolate",
+            RECOVERED_B_OUTLIER_INPUTS, '0', RECOVERED_A_STATE, clk, controls
+        );
+        run_case(
+            "recovered isolation request is ignored",
+            RECOVERED_ISOLATION_INPUTS, '0', RECOVERED_A_STATE, clk, controls
         );
         run_case(
             "promotion cannot occur twice",
@@ -312,6 +371,14 @@ begin
             "B isolation accepted",
             ISOLATE_B_INPUTS, '0', DEGRADED_B_STATE, clk, controls
         );
+        run_case(
+            "degraded A/C clean agreement",
+            CLEAN_AC_INPUTS, '0', DEGRADED_B_STATE, clk, controls
+        );
+        run_case(
+            "degraded A/C no consensus",
+            NO_CONSENSUS_INPUTS, '0', DEGRADED_B_STATE, clk, controls
+        );
 
         rst_n <= '0';
         controls <= NO_INPUTS;
@@ -334,6 +401,14 @@ begin
         run_case(
             "C isolation accepted",
             ISOLATE_C_INPUTS, '0', DEGRADED_C_STATE, clk, controls
+        );
+        run_case(
+            "degraded A/B clean agreement",
+            CLEAN_AB_INPUTS, '0', DEGRADED_C_STATE, clk, controls
+        );
+        run_case(
+            "degraded A/B no consensus",
+            NO_CONSENSUS_INPUTS, '0', DEGRADED_C_STATE, clk, controls
         );
 
         rst_n <= '0';

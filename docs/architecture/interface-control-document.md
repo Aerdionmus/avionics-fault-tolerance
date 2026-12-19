@@ -59,7 +59,7 @@ When `result_valid = 0`, `result_data` is driven to a deterministic benign value
 | `active_replica_mask` | Out | 4 | Bit 0=A, 1=B, 2=C, 3=D; `1` means voting-active |
 | `suspect_replica_mask` | Out | 4 | Current suspect/outlier indication |
 | `isolated_replica_mask` | Out | 4 | Replica excluded/quarantined |
-| `standby_ready` | Out | 1 | D has completed its post-isolation qualification window and is eligible for promotion |
+| `standby_ready` | Out | 1 | Combinational pre-close indication that the current transaction-closing edge is eligible for standby promotion; asserted before the Q-th closing edge and deasserted after promotion commits. It is not persistent readiness after D has been promoted. |
 
 These state outputs describe the current architecture state, not necessarily the historical state at the start of a response transaction. If transaction-start state is required for analysis, it must be recorded in the testbench evidence.
 
@@ -151,9 +151,10 @@ After isolation:
 - Each subsequent completed transaction qualifies only if both surviving active replicas agree with each other and D provides the same valid complete record for the same sequence by the deadline.
 - A failed, missing, invalid, late, or mismatching D record resets the qualification counter to zero.
 - A failure of the surviving active pair prevents qualification and produces an invalid response for that transaction.
-- D becomes `standby_ready` after Q consecutive qualifying transactions.
+- `standby_ready` is asserted as a pre-close look-ahead for the Q-th qualifying transaction.
 - Promotion is committed atomically at the closing edge of the Q-th qualifying transaction.
 - The Q-th transaction's response remains `DEGRADED`, because D was standby during that transaction. The promoted active set applies to the next accepted transaction.
+- Automatic second-fault isolation after D has been promoted is outside the v0.2 implementation scope.
 - After promotion, D is active, the isolated replica remains quarantined, and no standby remains. Automatic reintegration is out of scope.
 
 ### 6.3 Parameter semantics

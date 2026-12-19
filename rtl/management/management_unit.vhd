@@ -7,7 +7,7 @@ entity management_unit is
         clk                          : in  std_logic;
         rst_n                        : in  std_logic;
         transaction_close            : in  std_logic;
-        consensus_mask               : in  std_logic_vector(2 downto 0);
+        agreement_mask               : in  std_logic_vector(3 downto 0);
         outlier_id_valid             : in  std_logic;
         outlier_id                   : in  std_logic_vector(1 downto 0);
         isolation_request            : in  std_logic;
@@ -143,10 +143,10 @@ begin
                     mode_reg <= MODE_SPARE_QUALIFYING;
                 elsif mode_reg = MODE_TRIPLEX_NOMINAL or
                       mode_reg = MODE_TRIPLEX_SUSPECT then
-                    if consensus_mask = "111" then
+                    if agreement_mask = active_mask_reg then
                         suspect_mask_reg <= "0000";
                         mode_reg         <= MODE_TRIPLEX_NOMINAL;
-                    elsif consensus_mask = "000" then
+                    elsif agreement_mask = "0000" then
                         null;
                     elsif outlier_id_valid = '1' then
                         case outlier_id is
@@ -163,9 +163,10 @@ begin
                                 null;
                         end case;
                     end if;
-                elsif mode_reg = MODE_TRIPLEX_RECOVERED and
-                      consensus_mask = "111" then
-                    suspect_mask_reg <= "0000";
+                elsif mode_reg = MODE_TRIPLEX_RECOVERED then
+                    if agreement_mask = active_mask_reg then
+                        suspect_mask_reg <= "0000";
+                    end if;
                 end if;
             end if;
         end if;
