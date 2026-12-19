@@ -1,0 +1,31 @@
+# GHDL / simulator artefacts
+work-obj*.cf
+*.ghw
+*.vcd
+*.fst
+*.lxt
+*.lxt2
+*.wlf
+transcript
+vsim.wlf
+
+# Build / generated output
+build/
+dist/
+results/tmp/
+*.o
+*.cf
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Editor / OS
+.vscode/*.log
+.DS_Store
+Thumbs.db
