@@ -17,6 +17,7 @@ Specify a simulation-first VHDL RTL architecture for studying redundancy managem
 - Four logically independent processing replicas: three active and one warm standby.
 - Identical deterministic processing of a captured input sample.
 - Full-record exact consensus over `(valid, sequence_id, data)`.
+- `active_set_voter` is the operational voter for initial, degraded, and recovered active sets.
 - Unique-outlier diagnosis when two active replicas agree and the third does not.
 - Transaction-counted persistence filtering before isolation.
 - Degraded duplex operation after one isolation.
@@ -34,6 +35,7 @@ Specify a simulation-first VHDL RTL architecture for studying redundancy managem
 - Actual flight-control laws, flight dynamics, or operational aircraft data.
 - Certification or compliance claims against DO-254, DO-178C, ARP4754A, or ARP4761A.
 - General Byzantine fault-tolerant consensus.
+- Automatic reintegration or automatic second-fault isolation after D has been promoted.
 
 ## 3. Terminology
 
@@ -48,6 +50,8 @@ Specify a simulation-first VHDL RTL architecture for studying redundancy managem
 - **Response completion:** Retirement-capable response to an accepted request, regardless of whether a trustworthy result exists.
 - **Result validity:** Whether the completed response contains a trustworthy result under the stated voting policy.
 - **Golden reference:** Independent testbench-side expected result; never an operational voter input.
+- **Operational voter:** `active_set_voter`, which supports the approved four-bit active masks and agreement masks.
+- **Legacy voter:** `consensus_unit`, an independently tested A/B/C-only component not instantiated in the integrated operational path.
 
 ## 4. Design assumptions
 
@@ -76,26 +80,43 @@ Each replica record contains `valid`, `sequence_id`, and `data`. Equality compar
 
 ```mermaid
 flowchart LR
-    IN[Accepted sample + sequence ID] --> REG[Transaction register]
-    REG --> A[Replica A — active]
-    REG --> B[Replica B — active]
-    REG --> C[Replica C — active]
-    REG --> D[Replica D — standby]
-    A --> FI[TB fault adapters]
-    B --> FI
-    C --> FI
-    D --> Q[Standby monitor / qualifier]
-    FI --> V[Exact-record consensus]
-    V --> MM[Mismatch monitor]
-    MM --> MU[Management Unit]
-    Q --> MU
-    V --> OS[Response supervisor]
-    MU --> OS
-    OS --> RESP[Completed response record]
-    MU --> STATUS[Current mode and replica masks]
+    subgraph PROD["Proposed avionics_fault_tolerance_top — not implemented"]
+        REQ[Producer request] --> CORE
+        subgraph CORE["Proposed avft_core — not implemented"]
+            TC[Transaction Controller]
+            V[Active-set voter]
+            MM[Mismatch Monitor]
+            MU[Management Unit]
+            Q[Standby Qualifier]
+            RS[Response Supervisor]
+            TC --> V
+            V --> MM
+            V --> MU
+            MM --> MU
+            Q --> MU
+            V --> RS
+            MU --> RS
+            TC --> RS
+            RS --> TC
+        end
+        CORE --> RESP[Consumer response]
+        CORE --> CAP[Captured sample and sequence outputs]
+        CAP --> A[Processing replica A]
+        CAP --> B[Processing replica B]
+        CAP --> C[Processing replica C]
+        CAP --> D[Processing replica D]
+        A --> CORE
+        B --> CORE
+        C --> CORE
+        D --> CORE
+    end
 ```
 
-The fault adapters and golden reference are testbench-only. They are not part of the synthesizable operational data path.
+The proposed production wrapper contains four processing replicas and one `avft_core`. The core contains the Transaction Controller, active-set voter, mismatch monitor, Management Unit, standby qualifier, and Response Supervisor. It accepts four replica records through entity ports and exposes the Transaction Controller's captured sample and sequence ID so the wrapper can drive the replicas. The wrapper connects replica outputs directly to those core record inputs; it contains no fault adapters or fault-injection controls.
+
+The two integration entities are proposals, not implemented RTL. The VHDL-2002 integration testbench must instantiate `avft_core` and the four processing replicas separately. It inserts testbench-only fault adapters between replica outputs and the core's replica-record inputs. The core fans those same adapted records internally to the active-set voter and standby qualifier. The testbench does not intercept arbitrary internal signals of an encapsulated production wrapper. A separate fault-free wrapper smoke test instantiates `avionics_fault_tolerance_top` and verifies its external request/response wiring without fault controls.
+
+The adapters and golden reference are testbench-only and are not part of the synthesizable operational data path.
 
 ### 6.1 Components
 
@@ -103,12 +124,13 @@ The fault adapters and golden reference are testbench-only. They are not part of
 |---|---|---:|---|
 | `processing_replica` | Deterministic saturating-offset transform | Yes | Unit |
 | `transaction_controller` | Request capture, one-outstanding sequencing, collection deadline, response retirement | Yes | Unit/integration |
-| `replica_interface` | Carries valid, sequence, and data records | Yes | Unit/integration |
-| `consensus_unit` | Full-record comparison, selected record, agreement/outlier metadata | Yes | Directed/exhaustive unit |
+| `active_set_voter` | Operational full-record comparison for supported four-bit active masks; selected record, agreement mask, and outlier metadata | Yes | Directed unit/integration |
+| `consensus_unit` | Legacy A/B/C-only full-record comparison; independently tested and not instantiated in the integrated operational path | Yes | Directed/exhaustive unit |
 | `mismatch_monitor` | Per-replica consecutive unique-outlier counters | Yes | Unit/integration |
 | `management_unit` | Persistent mode and replica role lifecycle | Yes | FSM/integration |
 | `standby_qualifier` | Post-isolation Q-consecutive matching window | Yes | Unit/integration |
 | `response_supervisor` | Always-completing response, result-valid and quality policy | Yes | Unit/integration |
+| Replica record wiring | Directly fans out valid, sequence, and data fields; there is no standalone `replica_interface` RTL entity | Top-level wiring | Integration |
 | `fault_injector` | Controlled interface faults | No; testbench only | Fault campaigns |
 | `golden_model` | Independent expected-result calculation | No; testbench only | Oracle checks |
 | Python campaign runner | Configuration validation, simulator invocation, aggregation | Software tooling | Software tests |
@@ -124,9 +146,20 @@ The fault adapters and golden reference are testbench-only. They are not part of
 
 After one active replica is isolated, D enters qualification. On promotion, D becomes active and the isolated replica remains quarantined. No spare remains. Automatic reintegration is deferred.
 
+The recovered active set is B/C/D (`1110`). Unique outliers remain available as transaction diagnostics. Automatic second-fault isolation after promotion is not implemented in v0.2.
+
+### 6.3 Proposed integration entities (not implemented)
+
+| Proposed entity | Boundary and responsibility |
+|---|---|
+| `avft_core` | Contains the Transaction Controller, Active-Set Voter, Mismatch Monitor, Management Unit, Standby Qualifier, and Response Supervisor. Accepts external request/response handshake signals and four complete replica records through ports. Exposes `captured_sample_data` and `captured_sequence_id` outputs for processing-replica connections, plus the system response/status outputs. Internal `transaction_pending` gates replica valid signals; the mode-derived `qualification_enable`, mode-gated `triplex_transaction_close`, and shared isolation/promotion look-aheads remain internal. |
+| `avionics_fault_tolerance_top` | Production-facing wrapper. Instantiates four processing replicas and one `avft_core`; connects the core's captured sample/sequence outputs to every replica and directly connects each replica output record to the corresponding core record input. Exposes the ICD producer/consumer request-response interface and status outputs. Has no fault adapters or fault-injection controls. |
+
+The wrapper should pass one common `CAL_OFFSET` to all four processing replicas. `avft_core` should pass its timeout, mismatch-persistence, and standby-qualification generics to the corresponding contained components. These proposed top-level entities and their ports have not yet been implemented.
+
 ## 7. Consensus and response policy
 
-### 7.1 Triplex mode
+### 7.1 Initial triplex mode (A/B/C)
 
 - Three matching valid records: complete a response with `result_valid=1`, `quality=NOMINAL`.
 - Exactly one matching pair: complete a response using the matching record. Before the M threshold, quality is nominal and the outlier is diagnostic-only. On the M-th consecutive unique-outlier transaction, isolate the outlier at response close and mark that transaction degraded.
@@ -134,7 +167,7 @@ After one active replica is isolated, D enters qualification. On promotion, D be
 
 ### 7.2 Persistence filter
 
-M counts consecutive completed transactions in which the same active replica is the unique outlier. A clean three-way match resets all streaks. A unique outlier increments that replica and resets the others. An all-different/no-pair outcome clears all streaks. A missing/invalid replica is a unique outlier only if the other two provide a valid matching pair.
+M counts consecutive completed transactions in initial A/B/C triplex mode in which the same active replica is the unique outlier. A clean three-way match resets all streaks. A unique outlier increments that replica and resets the others. An all-different/no-pair outcome clears all streaks. A missing/invalid replica is a unique outlier only if the other two provide a valid matching pair. The A/B/C mismatch monitor is not used to isolate a second fault after promotion.
 
 ### 7.3 Degraded duplex
 
@@ -145,6 +178,18 @@ Duplex agreement is not TMR majority protection. Documentation must not describe
 ### 7.4 Transaction completion
 
 Every accepted request produces exactly one response. `response_valid` indicates a completed response waiting for consumer acceptance. `result_valid` indicates whether that response carries a trustworthy result. An invalid result must not block response retirement or future requests.
+
+### 7.5 Recovered-triplex result quality — pending decision
+
+The following is a proposal requiring architectural approval; it is not an approved policy or a change to the existing requirements:
+
+| Recovered B/C/D outcome | Proposed `result_quality` |
+|---|---|
+| Unanimous valid agreement | `NOMINAL` |
+| Unique outlier with a valid matching pair | `DEGRADED` |
+| No consensus | `INVALID` |
+
+The current Response Supervisor does not classify a valid recovered-mode unique-outlier result as degraded solely because `outlier_id_valid` is asserted. Do not change that RTL, the existing requirements, or their linked tests until this policy is approved and traced to a requirement and verification case.
 
 ## 8. Standby qualification and promotion
 
@@ -206,6 +251,23 @@ The ICD is authoritative for signal semantics and cycle-level timing. The key co
 
 No implementation may rely on one clocked process observing another process's newly assigned signal value on the same edge. M and Q count completed transactions, not clock cycles.
 
+### 11.1 System integration connections
+
+The approved port-by-port wiring and derived glue signals are specified in the ICD. At a high level:
+
+- The Transaction Controller's captured sample and sequence feed all four replicas. Its `transaction_pending` signal gates each testbench-adapted replica-valid signal before it fans out to the operational voter and standby qualifier; processing replicas themselves have no valid input.
+- The Management Unit's active mask feeds the active-set voter and standby qualifier. The voter returns its four-bit `agreement_mask` and unique-outlier fields to the Management Unit.
+- A mode decode from the registered Management Unit mode drives both `standby_qualifier.qualification_enable` and `management_unit.standby_qualification_active`. It remains asserted across inter-transaction idle gaps in degraded/qualifying modes.
+- The mismatch monitor sees `transaction_close` only while the registered mode is initial triplex (`TRIPLEX_NOMINAL` or `TRIPLEX_SUSPECT`). This avoids applying its A/B/C counters to recovered B/C/D outliers.
+- The same isolation and promotion look-ahead signals feed the Management Unit and Response Supervisor. The close signal fans out to the Management Unit, qualifier, Response Supervisor, and mode-gated mismatch monitor.
+- Response Supervisor `response_valid` feeds Transaction Controller `response_valid`. The external consumer's `response_ready` fans out to both components. The Response Supervisor, not the Transaction Controller, drives response payload and diagnostics to the external interface.
+
+No separate operational voter instance is wired from `consensus_unit`; it remains independently tested legacy RTL.
+
+### 11.2 Closing-edge sequence
+
+At t0 the Transaction Controller captures the request. Replica outputs, adapted records, and voter/qualifier combinational decisions settle after the capture edge. Before t0+W, `transaction_close` is asserted as a look-ahead. All synchronous consumers sample the same pre-edge records, mode, masks, and look-ahead requests at t0+W. The Management Unit commits isolation/promotion, persistence and qualification counters update, and the Response Supervisor registers the response on that edge. Any post-edge active-mask change may recompute the combinational voter, but cannot alter the registered response. Response consumption occurs on a later rising edge; a new request can only be accepted on a subsequent edge.
+
 ## 12. Configuration model
 
 The later Python campaign runner reads YAML and maps supported settings to VHDL generics and testbench scenarios. YAML is not parsed inside synthesizable RTL.
@@ -230,6 +292,8 @@ Do not start RTL implementation until the following are approved together:
 - request/response completion and result-valid semantics;
 - cycle-level timing and collection deadline;
 - M and Q counting and reset semantics;
+- integration test coverage for the approved top-level connection contract and same-edge transitions;
+- recovered-triplex result quality and its requirements traceability;
 - triplex, degraded, no-consensus, and unavailable response policies;
 - standby shadow/qualification/promotion lifecycle;
 - configuration schema;

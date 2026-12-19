@@ -87,3 +87,21 @@ The simulation prototype is acceptable only when:
 11. Response fields remain stable under backpressure; late results cannot contaminate later transactions.
 12. Results are reproducible from a clean checkout with recorded tool versions, commands, configurations, and seeds.
 13. Limitations and unprotected components are clearly documented.
+
+## 7. Integration contract status and pending decisions
+
+This section is informative and does not add or revise a functional requirement.
+
+The approved operational integration path uses `active_set_voter` for the supported four-bit active masks. `consensus_unit` remains an independently tested A/B/C-only legacy component and is not instantiated in that path. The integration contract, including top-level signal mapping, derived control signals, shared transaction-closing edge, and integration scenarios, is documented in the ICD and VVP.
+
+Automatic reintegration and automatic second-fault isolation after D is promoted remain outside the v0.2 implementation scope.
+
+Recovered-triplex response quality remains an **open architectural decision**, not an approved requirement:
+
+| Recovered B/C/D outcome | Proposed quality (pending approval) |
+|---|---|
+| Unanimous valid agreement | `NOMINAL` |
+| Unique outlier with a valid matching pair | `DEGRADED` |
+| No consensus | `INVALID` |
+
+No existing FR text or FR-to-test mapping is changed by this proposal. Before adopting it, approve the policy, decide whether to add or amend a requirement, and update the requirements-to-tests traceability and Response Supervisor unit/integration verification accordingly. In particular, FR-008's scope (“triplex transactions”) must be explicitly resolved against the no-second-fault-isolation boundary; this note does not reinterpret or amend FR-008.
