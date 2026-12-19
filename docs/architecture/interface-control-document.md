@@ -1,19 +1,20 @@
 # Interface Control Document (ICD)
 
-**Document ID:** ICD-AVFT-001  
-**Version:** 0.1 — proposed baseline  
-**Date:** 2026-12-19  
-**Status:** Draft; ports are not yet authorised for RTL implementation
+**Document ID:** ICD-AVFT-001<br>
+**Version:** 0.2 — approved working baseline<br>
+**Date:** 2026-12-19<br>
+**Status:** Draft for review; not an implementation authorization
 
 ## 1. Clock and reset
 
 - One rising-edge clock domain: `clk`.
-- Reset: active-low, synchronous (`rst_n`). All stateful entities sample reset on the rising edge of `clk`.
+- Reset is active-low and synchronous: `rst_n`. All stateful entities sample reset on the rising edge of `clk`.
+- Reset clears pending transaction state, response state, counters, diagnostics, and replica-role state. Initial roles are A/B/C active and D standby.
 - No asynchronous clock-domain crossing is modelled.
 
 ## 2. External transaction interface
 
-The top-level uses a simple ready/valid request and response interface. It supports **one outstanding sample transaction** in the initial release. This deliberately simplifies alignment, timeout handling, and recovery reasoning; pipelining is deferred.
+The top-level uses ready/valid request and response handshakes. The initial release supports **one outstanding transaction**. A transaction always produces a response, including when no trustworthy result can be computed.
 
 ### 2.1 Input request
 
@@ -22,88 +23,188 @@ The top-level uses a simple ready/valid request and response interface. It suppo
 | `sample_valid` | In | 1 | Producer presents a sample request |
 | `sample_ready` | Out | 1 | System can accept a new request |
 | `sample_data` | In | 16 | Unsigned raw synthetic sensor sample |
-| `sample_sequence_id` | In | 16 | Unique transaction identifier during a run |
+| `sample_sequence_id` | In | 16 | Transaction identifier |
 
-A request is accepted on a rising edge when `sample_valid = 1` and `sample_ready = 1`. The producer must hold request fields stable until acceptance. A sequence identifier must not be reused during one simulation run. Tests must cover boundary values; wraparound during a single campaign is avoided by keeping the campaign shorter than the sequence space.
+A request is accepted on a rising edge when `sample_valid = 1` and `sample_ready = 1`. The producer holds all request fields stable until acceptance. A sequence identifier must not be reused within a campaign. Campaigns do not wrap the 16-bit sequence space in v0.2; boundary and stale-tag behaviour are tested, but wraparound support is not claimed.
 
-### 2.2 Output response
+### 2.2 Response interface: completion versus result validity
 
 | Signal | Direction | Width | Meaning |
 |---|---|---:|---|
-| `result_valid` | Out | 1 | A completed response is available |
-| `result_ready` | In | 1 | Consumer can accept the response |
-| `result_data` | Out | 16 | Selected result; meaningful only when valid |
-| `result_sequence_id` | Out | 16 | Sequence identifier of the accepted input |
+| `response_valid` | Out | 1 | A transaction has completed and its response record is available |
+| `response_ready` | In | 1 | Consumer can accept the response record |
+| `response_sequence_id` | Out | 16 | Sequence identifier of the completed request |
+| `result_valid` | Out | 1 | The response contains a trustworthy computed result |
+| `result_data` | Out | 16 | Result data; meaningful only when `result_valid = 1` |
 | `result_quality` | Out | 2 | `00` nominal, `01` degraded, `10` invalid; `11` reserved |
-
-A response is consumed on a rising edge when `result_valid = 1` and `result_ready = 1`. The system holds the response and its metadata stable while `result_valid = 1` and `result_ready = 0`. `result_data` must be ignored when `result_valid = 0`; the implementation should drive a deterministic benign value in that case to simplify waveform inspection.
-
-### 2.3 Diagnostic/status outputs
-
-| Signal | Direction | Width | Meaning |
-|---|---|---:|---|
-| `system_mode` | Out | 4 | Encoded system mode from a package of named constants |
-| `active_replica_mask` | Out | 4 | Bit 0=A, 1=B, 2=C, 3=D; `1` means voting-active |
-| `suspect_replica_mask` | Out | 4 | Replica currently flagged as inconsistent |
-| `isolated_replica_mask` | Out | 4 | Replica excluded/quarantined |
-| `standby_ready` | Out | 1 | D has passed its configured health qualification |
-| `diagnostic_event` | Out | 1 | One-transaction diagnostic event pulse |
+| `diagnostic_event` | Out | 1 | Transaction-scoped diagnostic event indicator |
 | `outlier_id_valid` | Out | 1 | `outlier_id` is meaningful when asserted |
 | `outlier_id` | Out | 2 | 0=A, 1=B, 2=C, 3=D |
 
-The status encoding values must be defined once in a package and referenced symbolically. They must not be duplicated as unexplained literals across RTL and testbench files.
+**Critical distinction:** `response_valid` means the transaction has completed. `result_valid` means the computed data is trustworthy under the declared voting policy. They are not interchangeable.
 
-## 3. Processing replica interface
+Every accepted request must eventually produce exactly one response record. If no valid consensus exists, the system asserts `response_valid = 1`, sets `result_valid = 0`, sets `result_quality = INVALID`, and returns the original `response_sequence_id`. The system must not wait for `result_valid` to become true before retiring the transaction.
 
-Each replica receives the same accepted `sample_data` and `sample_sequence_id` and returns:
+A response is consumed on a rising edge when `response_valid = 1` and `response_ready = 1`. All response fields, including diagnostics, remain stable while `response_valid = 1` and `response_ready = 0`.
+
+When `result_valid = 0`, `result_data` is driven to a deterministic benign value of zero. Consumers and testbenches must ignore `result_data` unless `result_valid = 1`. `result_quality = INVALID` is meaningful for a completed response even when `result_valid = 0`.
+
+`diagnostic_event`, `outlier_id_valid`, and `outlier_id` are part of the response record and remain stable under response backpressure. They are not one-clock pulses that can disappear before the consumer accepts the response.
+
+### 2.3 Diagnostic and state outputs
+
+| Signal | Direction | Width | Meaning |
+|---|---|---:|---|
+| `system_mode` | Out | 4 | Encoded current system mode from named package constants |
+| `active_replica_mask` | Out | 4 | Bit 0=A, 1=B, 2=C, 3=D; `1` means voting-active |
+| `suspect_replica_mask` | Out | 4 | Current suspect/outlier indication |
+| `isolated_replica_mask` | Out | 4 | Replica excluded/quarantined |
+| `standby_ready` | Out | 1 | D has completed its post-isolation qualification window and is eligible for promotion |
+
+These state outputs describe the current architecture state, not necessarily the historical state at the start of a response transaction. If transaction-start state is required for analysis, it must be recorded in the testbench evidence.
+
+The status encoding values are defined once in a package and referenced symbolically. They must not be duplicated as unexplained literals.
+
+## 3. Replica processing interface
+
+Each replica receives the captured `sample_data` and `sample_sequence_id` and returns:
 
 - `replica_valid`;
 - `replica_sequence_id`;
 - `replica_data`.
 
-Nominal processing latency is one rising-edge cycle from accepted request to registered result, with the same latency for all four replicas. The testbench may inject omission or delay at the replica result boundary. No replica backpressure is modelled.
+The baseline replica transform is combinational from a transaction register captured at request acceptance. The captured transaction register is updated at edge `t0`; replica records become stable after the corresponding VHDL delta-cycle settling. The collector samples the records on a later rising edge. This avoids relying on one clocked process observing another process's newly assigned registered outputs on the same edge.
+
+There is no replica backpressure. The testbench may inject omission, corruption, stale sequence tags, or delay at the replica-result boundary.
 
 ## 4. Workload arithmetic
 
-The initial synthetic sensor-conditioning workload is unsigned saturating offset addition:
+The synthetic workload is unsigned saturating offset addition:
 
 `result = min(sample_data + CAL_OFFSET, 65535)`
 
 - `sample_data` and `result` are unsigned 16-bit values.
-- `CAL_OFFSET` is a generic; the initial default is 16.
-- Arithmetic must use `ieee.numeric_std` and an extended intermediate width so overflow is detected before saturation.
-- The golden model must implement the mathematical definition independently in the testbench/software analysis, not call the RTL function.
+- `CAL_OFFSET` is a non-negative generic with legal range 0 through 65535; default 16.
+- Arithmetic uses `ieee.numeric_std` and an extended intermediate width of at least 17 bits before saturation.
+- The independent golden model implements the mathematical definition separately; it must not call or share the DUT arithmetic function.
+- The workload is synthetic and is not a physical sensor model, air-data equation, flight-control law, or certified avionics algorithm.
 
-This workload exists to provide a deterministic and reviewable processing function. It is not a physical sensor model, airspeed equation, flight-control law, or certified avionics algorithm.
+## 5. Cycle-level transaction timing
 
-## 5. Transaction collection and timeout
+### 5.1 Baseline timing convention
 
-- Only one request may be outstanding.
-- At edge `t0`, the request handshake is accepted and the system captures the sample and sequence identifier. The processing replicas operate from that captured request. Under nominal operation, a replica's result record is stable for collection at edge `t0 + 1`. The implementation must preserve this edge-level contract; VHDL delta-cycle behaviour must not be used as an implicit timing assumption.
-- After acceptance, the system collects results from all currently active replicas until either all have responded for the same sequence identifier or `LANE_RESPONSE_TIMEOUT_CYCLES` expires. The timeout is measured in rising clock edges after `t0`; its minimum legal value is 1.
-- The active-set collection window closes at the deadline. Missing, invalid, or wrong-sequence responses are treated as non-matching records for that transaction.
-- In triplex mode, a matching valid pair at window closure can establish consensus even if the third response is missing; the missing replica becomes the outlier candidate.
-- In degraded duplex mode, both remaining active replicas must return matching valid records by the deadline. One response is not sufficient.
-- The warm standby response is monitored independently. A missing or mismatching standby response clears its qualification streak but does not suppress a valid active triplex output.
-- Once the collection window closes, the consensus/management decision is registered and the response is presented through `result_valid/result_ready`. The response remains stable until consumed.
-- The transaction in which the M-th consecutive unique-outlier observation occurs is selected from the matching pair and marked `DEGRADED`; isolation is committed before the next request is accepted. The Q-sample standby qualification window starts with the next accepted request after isolation.
-- The system does not accept another sample until the response is consumed. This means no queueing, pipelining, or throughput claim in the initial version.
-- `NO_CONSENSUS` and `UNAVAILABLE` describe the current transaction's inability to produce a valid result; they do not permanently latch the architecture into a failed state. A later transaction can restore consensus, but it does not automatically clear an already isolated replica.
-- If no unique pair is found in a triplex transaction, no replica is identified as the outlier and all per-replica consecutive-outlier streaks are cleared.
+Let `t0` be the rising edge at which the request handshake is accepted.
 
-## 6. Parameter semantics
+1. At `t0`, the system captures sample data and sequence ID and marks one transaction pending.
+2. After `t0` and VHDL delta-cycle settling, the four deterministic replica transforms present their result records for the captured transaction.
+3. The collection window is measured in rising edges after `t0`. At edge `t0 + W`, where `W = LANE_RESPONSE_TIMEOUT_CYCLES`, the collector closes the window and evaluates all active-replica records that are valid, have the captured sequence ID, and are stable by that edge.
+4. The baseline response is registered at the closing edge. It is therefore available after the closing edge and delta-cycle settling. It is not consumed on that same edge.
+5. The response remains stable until the `response_valid && response_ready` handshake.
+6. No new request is accepted while a transaction is pending or a response is waiting to be consumed.
 
-| Parameter | Unit | Meaning |
+The nominal replica record is available after `t0` and is sampled at the first eligible collection edge. A timeout of 1 therefore closes the window at `t0+1`; values 2 and 3 permit additional cycles for delayed replicas. The timeout generic has a legal minimum of 1.
+
+### 5.2 Timing table
+
+| Event | Edge / interval | Required behaviour |
 |---|---|---|
-| `MISMATCH_PERSISTENCE` (M) | Completed sample transactions | Number of consecutive unique-outlier transactions for the same replica before isolation |
-| `STANDBY_QUALIFY_SAMPLES` (Q) | Completed sample transactions | Number of consecutive matching transactions required before D can be promoted |
-| `LANE_RESPONSE_TIMEOUT_CYCLES` | Clock cycles | Maximum collection window after accepting a request |
-| `CAL_OFFSET` | Unsigned data units | Offset used by the synthetic workload |
+| Request accepted | `t0` | Capture input and sequence ID; begin one transaction |
+| Replica records settle | After `t0` delta cycles | Nominal deterministic records become available |
+| Earliest collection/close | `t0+1` for W=1 | Sample eligible replica records and decide |
+| Later close | `t0+W` | Close collection window; missing/late records are unavailable for this transaction |
+| Response presented | After `t0+W` | `response_valid` asserted; response fields registered |
+| Response consumed | Any later rising edge with ready=1 | Retire response; a subsequent request may be accepted |
 
-**Initial baseline defaults (for reproducible first experiments, not claimed optimal):** `M = 2`, `Q = 3`, `LANE_RESPONSE_TIMEOUT_CYCLES = 2`, and `CAL_OFFSET = 16`. Nominal replica output is expected at `t0 + 1`; a timeout of 2 permits one additional collection cycle. Parameter sweeps will vary `M` over `{1, 2, 3, 4}`, `Q` over `{1, 3, 5}`, and timeout over `{1, 2, 3}` where relevant.
+A response arriving after the collection window closes is stale for that transaction and must not alter the already registered response or be attributed to a later transaction. Since the baseline allows one outstanding transaction and uses sequence tags, stale responses are detectable and ignored.
 
-A clean matching transaction resets the corresponding active-replica mismatch streak. A failed standby qualification transaction resets D's qualification streak. M and Q are positive integer generics and must be tested at their boundary values.
+### 5.3 Collection and consensus rules
 
-## 7. Testbench-only fault injection boundary
+- A valid record must have `replica_valid = 1` and a sequence ID equal to the captured request sequence ID.
+- Invalid, missing, stale-sequence, or late records do not count as matching votes.
+- In triplex mode, a matching pair by the deadline establishes consensus even if the third active replica is missing. The missing or differing replica is the outlier candidate.
+- If all three active records differ or fewer than two valid matching records exist, the response is completed with `result_valid = 0` and `result_quality = INVALID`. No outlier is uniquely identified.
+- In degraded duplex mode, both remaining active replicas must provide matching valid records by the deadline. A single response is insufficient.
+- The standby record is monitored independently. Before isolation, its mismatch does not suppress a valid triplex result. After isolation, it participates in the Q-sample qualification rule.
+- A timeout or no-consensus outcome still produces a response record and retires the transaction.
 
-The testbench inserts fault adapters between each replica and the consensus unit. These adapters can corrupt data, suppress `valid`, alter sequence IDs, or delay a response. They are not instantiated in the synthesizable production top-level. Multi-replica common-cause and voter/Management Unit fault scenarios are separate limitation campaigns.
+## 6. Persistence, isolation, and promotion timing
+
+### 6.1 Mismatch persistence
+
+`MISMATCH_PERSISTENCE` (M) counts consecutive completed triplex transactions in which the same active replica is the unique outlier against a matching pair.
+
+- A clean three-way agreement resets all active outlier streaks.
+- A unique outlier increments that replica's streak and resets the other active replicas' streaks.
+- An all-different/no-pair transaction clears all active outlier streaks; it does not identify or isolate a replica.
+- A missing/invalid active record is an outlier candidate only when the other two active replicas provide a valid matching pair.
+- Isolation is committed at the response-closing edge of the M-th consecutive unique-outlier transaction.
+- The M-th transaction's response is selected from the matching pair, marked `DEGRADED`, and carries the outlier diagnostic. The active mask after that edge shows the isolated replica removed.
+- The next request cannot be accepted until the M-th response is consumed. The system is then in degraded duplex mode.
+
+### 6.2 Standby qualification
+
+Before an active replica is isolated, D is in **shadow-monitoring** state: its result can be observed for diagnostic experiments, but it does not vote and no promotion qualification streak is accumulated.
+
+After isolation:
+
+- The qualification counter starts at zero.
+- Each subsequent completed transaction qualifies only if both surviving active replicas agree with each other and D provides the same valid complete record for the same sequence by the deadline.
+- A failed, missing, invalid, late, or mismatching D record resets the qualification counter to zero.
+- A failure of the surviving active pair prevents qualification and produces an invalid response for that transaction.
+- D becomes `standby_ready` after Q consecutive qualifying transactions.
+- Promotion is committed atomically at the closing edge of the Q-th qualifying transaction.
+- The Q-th transaction's response remains `DEGRADED`, because D was standby during that transaction. The promoted active set applies to the next accepted transaction.
+- After promotion, D is active, the isolated replica remains quarantined, and no standby remains. Automatic reintegration is out of scope.
+
+### 6.3 Parameter semantics
+
+| Parameter | Unit | Meaning | Legal baseline range |
+|---|---|---|---|
+| `MISMATCH_PERSISTENCE` (M) | Completed transactions | Consecutive unique-outlier transactions before isolation | Positive integer |
+| `STANDBY_QUALIFY_SAMPLES` (Q) | Completed transactions | Consecutive matching post-isolation transactions before promotion | Positive integer |
+| `LANE_RESPONSE_TIMEOUT_CYCLES` | Clock cycles | Collection-window length after request acceptance | Integer >= 1 |
+| `CAL_OFFSET` | Unsigned data units | Synthetic workload offset | 0..65535 |
+
+Baseline defaults: M=2, Q=3, timeout=2 cycles, CAL_OFFSET=16. Planned sweeps: M in {1,2,3,4}, Q in {1,3,5}, timeout in {1,2,3}. These are experiment settings, not optimised values.
+
+## 7. System and response status
+
+`system_mode` describes persistent architecture state. `NO_CONSENSUS` and `UNAVAILABLE` are **transaction outcomes**, not sticky system modes. They are represented by `result_valid=0`, `result_quality=INVALID`, and transaction diagnostics. The system returns to its existing persistent mode after the response is consumed unless a separate defined state transition occurred.
+
+Suggested persistent modes:
+
+- `INITIALISING`
+- `TRIPLEX_NOMINAL`
+- `TRIPLEX_SUSPECT`
+- `DEGRADED_DUPLEX`
+- `SPARE_QUALIFYING`
+- `TRIPLEX_RECOVERED` (three active, no spare remaining)
+
+Suggested replica health states:
+
+- `ACTIVE`
+- `STANDBY_SHADOW`
+- `STANDBY_QUALIFYING`
+- `STANDBY_READY`
+- `SUSPECT`
+- `ISOLATED`
+- `QUARANTINED`
+
+System mode and per-replica health are separate concepts.
+
+## 8. Testbench-only fault injection boundary
+
+The testbench inserts fault adapters between replica outputs and the consensus/management logic. Adapters may corrupt data, suppress valid, alter sequence IDs, or delay responses. They are not instantiated in the synthesizable operational top-level. Multi-replica/common-cause and voter/management faults are limitation campaigns, not covered-fault claims.
+
+## 9. Interface acceptance checks
+
+Before RTL approval, the design review must confirm:
+
+1. Every accepted request produces exactly one response, even when invalid.
+2. Response fields remain stable under backpressure.
+3. Invalid result data is ignored and driven to zero.
+4. A late replica response cannot contaminate a later transaction.
+5. M and Q count completed transactions, not clock cycles.
+6. Isolation and promotion take effect atomically at the specified response-closing edge.
+7. The Q-th qualification response is degraded; the next transaction uses the promoted active set.
+8. The timing table is implemented by the RTL and testbench without delta-cycle assumptions.

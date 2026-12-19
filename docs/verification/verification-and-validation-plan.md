@@ -1,135 +1,150 @@
 # Verification and Validation Plan (VVP)
 
-**Document ID:** VVP-AVFT-001  
-**Version:** 0.1 — proposed baseline  
-**Date:** 2026-12-19  
+**Document ID:** VVP-AVFT-001<br>
+**Version:** 0.2 — proposed correction<br>
+**Date:** 2026-12-19<br>
 **Status:** Draft for review
 
 ## 1. Objective
 
-Define how each requirement in SRS-AVFT-001 will be verified using VHDL simulation, assertions, fault injection, and reproducible experiment campaigns. Validation means checking that this prototype meets its stated model and requirements; it does not establish aircraft suitability or certification.
+Define verification of SRS-AVFT-001 using VHDL simulation, assertions, fault injection, software tests, and reproducible experiment campaigns. Validation means checking that the prototype meets its declared model and requirements; it does not establish aircraft suitability or certification.
 
 ## 2. Verification levels
 
-1. **Static review:** naming, package use, synthesizable/testbench separation, reset/clock discipline, inferred latches, warnings, and requirements traceability.
+1. **Static review:** naming, package use, synthesizable/testbench separation, reset/clock discipline, inferred latches, warnings, interface consistency, and traceability.
 2. **Unit simulation:** each RTL entity tested independently.
-3. **Integration simulation:** voter, mismatch monitor, Management Unit, standby qualifier, and output supervisor connected.
-4. **Directed fault injection:** deterministic fault schedule with a known expected result.
-5. **Seeded random campaigns:** deterministic pseudo-random scenarios with recorded seeds and replay support.
-6. **Optional formal/property checking:** investigated only after the simulation baseline is stable and tool compatibility is demonstrated.
+3. **Integration simulation:** transaction controller, replicas, voter, mismatch monitor, Management Unit, standby qualifier, and response supervisor connected.
+4. **Directed fault injection:** deterministic fault schedule and known expected results.
+5. **Seeded random campaigns:** deterministic pseudo-random scenarios with recorded seeds and replay.
+6. **Software tests:** configuration schema, campaign execution, output aggregation, and replay metadata.
+7. **Optional formal/property checking:** considered after the simulation baseline is stable; not an acceptance dependency.
 
-GHDL simulation and VHDL assertions are the required baseline. GHDL's VHDL-2008 support is partial, so the implementation should initially use a conservative VHDL-2002-compatible subset. Formal model checking is not an acceptance dependency.
+GHDL is the required baseline simulator. Use a conservative VHDL-2002-compatible subset. GTKWave is used for waveform inspection; a waveform screenshot alone is not proof of a passing test.
 
 ## 3. Unit test plan
 
 | Test ID | Unit | Stimulus | Expected result |
 |---|---|---|---|
-| TB-UNIT-001 | Processing replica | Boundary and representative input samples | Deterministic output matches independent golden function |
-| TB-UNIT-002 | Consensus unit | All equal; A/B equal; A/C equal; B/C equal; all distinct; invalid record; sequence mismatch | Correct selected complete record or no consensus; never synthesize a hybrid word |
-| TB-UNIT-003 | Outlier diagnosis | One unique outlier in each possible replica position | Correct outlier candidate identified |
-| TB-UNIT-004 | Mismatch monitor | 1…M-1 consecutive mismatches, clean recovery, then M consecutive mismatches | No premature isolation; counter clears on clean sample; threshold event occurs exactly as specified |
-| TB-UNIT-005 | Standby qualifier | Q-1 matching samples, one mismatch, then Q matching samples | No early qualification; mismatch clears window; qualification only after Q consecutive matches |
-| TB-UNIT-006 | Output supervisor | Nominal, degraded, no-consensus, unavailable status | Validity and quality flags follow the specified policy |
-| TB-UNIT-007 | Timeout/omission monitor | Missing, late, and stale-sequence responses | Deadline and mismatch policy applied deterministically |
+| TB-UNIT-001 | Processing replica | 0, 1, 65519, 65520, 65535; CAL_OFFSET boundary values | Saturating result matches independent golden function |
+| TB-UNIT-002 | Consensus unit | All equal; each matching pair; all distinct; invalid record; stale sequence | Correct complete record or no consensus; never construct a hybrid word |
+| TB-UNIT-003 | Outlier diagnosis | Unique outlier in A, B, and C; omission in each position | Correct unique outlier only when other two provide a valid pair |
+| TB-UNIT-004 | Mismatch monitor | 1..M-1 outliers, clean reset, then M consecutive outliers; ambiguous all-different | No premature isolation; correct reset and exact threshold event |
+| TB-UNIT-005 | Standby qualifier | Q-1 matches, failure, then Q matches; missing/late/mismatch | Failure resets streak; qualification only after Q consecutive qualifying transactions |
+| TB-UNIT-006 | Response supervisor | Nominal, degraded, invalid, and backpressured response | Every transaction completes; result_valid independent of response_valid; fields stable until handshake |
+| TB-UNIT-007 | Transaction/timeout controller | W=1,2,3; late result; stale sequence; response backpressure | Correct close edge; late result ignored; no transaction overlap or deadlock |
 
 ## 4. Integration and fault-injection test plan
 
 | Test ID | Scenario | Expected result | Requirements |
 |---|---|---|---|
-| TB-INT-001 | Fault-free four-replica startup | A/B/C are active; D is standby; nominal outputs match golden model | FR-001–004, FR-013, FR-018, FR-020 |
-| TB-INT-002 | One active replica has a persistent stuck-at or arbitrary wrong output | Majority output remains correct while a unique pair exists; outlier isolated at M; system enters degraded mode | FR-005–008, FR-010 |
-| TB-INT-003 | Remaining pair disagrees after isolation | Output suppressed; system reports no consensus/unavailable | FR-011–012 |
-| TB-INT-004 | Standby agrees with surviving pair for Q consecutive samples | Promotion occurs only after Q; active set returns to three; old replica remains quarantined | FR-014–017 |
-| TB-INT-005 | Standby has one mismatch during qualification | Qualification counter resets; no premature promotion | FR-015 |
-| TB-INT-006 | One-cycle transient corruption | Wrong replica is masked by the matching pair; no isolation when M > 1 | FR-005–008 |
-| TB-INT-007 | Omission/timeout in one active replica | Remaining matching pair may maintain output; omission counted against the missing replica | FR-005–008 |
-| TB-INT-008 | All three active records differ | No majority invented; output invalid for the sample | FR-009 |
-| TB-INT-009 | Two active replicas share the same wrong value | Demonstrate silent miscorrection possibility; document as outside single-fault guarantee | Limitations |
-| TB-INT-010 | Common-mode error affects all replicas | Compare against independent golden model; document that voting may not detect it | Limitations |
-| TB-INT-011 | Standby never qualifies | Remain degraded; never promote standby | FR-014–015 |
-| TB-INT-012 | Fault in voter or Management Unit | Demonstrate/document baseline single-point-of-failure limitation; no protection claim | Limitations |
-| TB-INT-013 | Repeated faults around M threshold | Verify counter reset and no cross-sample contamination | FR-007–008 |
-| TB-INT-014 | Sequence wraparound/boundary values | No stale sample is accepted as a current result | Data/interface requirements |
+| TB-INT-001 | Fault-free startup and repeated requests | A/B/C active; D shadow standby; nominal outputs; one response per request | FR-001–004, FR-013, FR-018, FR-020, FR-026 |
+| TB-INT-002 | Persistent single active replica corruption | Pair masks fault; same outlier isolated exactly at M; M-th response degraded | FR-005–008, FR-010 |
+| TB-INT-003 | After isolation, surviving pair first agrees and then disagrees | Matching pair produces a valid degraded response; disagreement produces a completed invalid response; no deadlock | FR-011–012, FR-023 |
+| TB-INT-004 | D matches surviving pair for Q post-isolation transactions | Q-th response degraded; promotion commits at close; next transaction triplex with D | FR-014–017, FR-027 |
+| TB-INT-005 | D mismatch/missing/late during qualification | Counter resets; no premature promotion | FR-015 |
+| TB-INT-006 | One-transaction transient corruption | Pair masks fault; no isolation for M>1 | FR-005–008 |
+| TB-INT-007 | Active replica omission/timeout | Matching pair can establish triplex result; missing replica counted as outlier | FR-005–008 |
+| TB-INT-008 | All three active records differ | `response_valid=1`, `result_valid=0`, quality invalid, transaction retires | FR-009, FR-023 |
+| TB-INT-009 | Two active replicas share same wrong value | Demonstrate silent miscorrection possibility; report limitation | Limitations |
+| TB-INT-010 | Common-mode error affects all replicas | Compare to independent golden model; document voting limitation | Limitations |
+| TB-INT-011 | Standby never qualifies | Remain degraded; no promotion | FR-014–015 |
+| TB-INT-012 | Voter or Management Unit fault | Document baseline single-point-of-failure limitation; no protection claim | Limitations |
+| TB-INT-013 | Fault streak interrupted near M threshold | Verify reset and no cross-sample contamination | FR-007–008 |
+| TB-INT-014 | Late/stale response and sequence boundary | Closed response unchanged; stale record not reused; no wraparound claim | FR-025 |
 
 ## 5. Required assertions / properties
 
-The implementation should express the following as VHDL assertions where practical, with equivalent testbench checks where simulator limitations apply:
-
-- **P-001:** If `result_valid = 1` in triplex mode, the output record equals a valid matching pair for the same sequence.
-- **P-002:** If no valid matching pair exists, `result_valid = 0`.
-- **P-003:** An isolated or quarantined replica never participates in voting.
-- **P-004:** A one-off mismatch does not isolate a replica when the persistence threshold is greater than one.
-- **P-005:** Standby promotion cannot occur before Q consecutive matching qualification samples.
-- **P-006:** A failed qualification sample resets the qualification streak.
-- **P-007:** In degraded mode, output validity requires agreement from both surviving active replicas and output quality is degraded.
-- **P-008:** If degraded replicas disagree, output validity is zero.
-- **P-009:** Promotion updates the active mask atomically; no cycle may expose an invalid intermediate membership set.
-- **P-010:** The output data is judged only when result_valid is asserted.
+- **P-001:** If `response_valid=1` and `result_valid=1` in triplex mode, the result equals a valid matching pair for the response sequence.
+- **P-002:** If no valid matching pair exists, `result_valid=0`.
+- **P-003:** Every accepted request eventually produces exactly one response, including invalid outcomes.
+- **P-004:** Response fields remain stable while `response_valid=1` and `response_ready=0`.
+- **P-005:** An isolated/quarantined replica never participates in voting.
+- **P-006:** A one-off mismatch does not isolate a replica when M>1.
+- **P-007:** Promotion cannot occur before Q consecutive post-isolation qualifying transactions.
+- **P-008:** A failed qualification transaction resets the qualification streak.
+- **P-009:** In degraded mode, a valid result requires agreement from both surviving active replicas and quality is degraded.
+- **P-010:** If degraded replicas disagree or one misses the deadline, `result_valid=0`.
+- **P-011:** Promotion updates the active mask atomically at the Q-th qualification close edge.
+- **P-012:** The Q-th qualification response is degraded; the next transaction uses the promoted active set.
+- **P-013:** Late/stale replica responses cannot alter a closed response or contaminate a later transaction.
+- **P-014:** `result_data` is judged only when `result_valid=1`.
 
 ## 6. Experimental baselines
 
-- **B0 — Single replica:** Reference behaviour with no redundancy; used only to establish baseline fault exposure.
-- **B1 — Static TMR:** Three active replicas with exact full-record consensus; no isolation or spare promotion.
-- **B2 — TMR with diagnosis:** Three active replicas with persistence-based outlier diagnosis and isolation; no standby promotion.
-- **B3 — Guarded warm standby:** Three active plus one warm standby, with persistence-based isolation and Q-sample spare qualification/promotion.
+- **B0 — Single replica:** Reference behaviour without redundancy; baseline fault exposure.
+- **B1 — Static TMR:** Three active replicas with exact full-record consensus; no diagnosis/isolation or standby promotion.
+- **B2 — TMR with diagnosis:** Three active replicas with persistence-based outlier diagnosis/isolation; no standby promotion.
+- **B3 — Guarded warm standby:** Three active plus one warm standby, persistence-based isolation, and Q-sample post-isolation qualification/promotion.
 
-Comparisons must use identical input vectors and equivalent injected fault schedules wherever the architecture permits.
+Use identical input vectors and equivalent injected fault schedules wherever the architecture permits. Report any scenario that cannot be made equivalent.
 
 ## 7. Metrics and definitions
 
-- **Scenario detection rate:** detected, correctly classified injected events divided by events pre-classified as detectable under the declared fault model. Report undetected and misclassified events separately.
-- **Output masking success:** injected fault intervals for which the output remains valid and equal to the independent golden result, divided by eligible injected-fault intervals.
+- **Scenario detection rate:** correctly detected/classified injected events divided by events pre-classified as detectable under the declared fault model.
+- **Output masking success:** eligible injected-fault intervals where output remains valid and equals the independent golden result divided by eligible intervals.
 - **False-isolation count:** healthy replicas isolated in fault-free or non-targeted scenarios.
-- **Detection latency:** number of completed sample transactions from injection activation to diagnostic detection; report cycles and samples explicitly.
-- **Isolation latency:** number of transactions from fault activation to isolation commit.
-- **Promotion latency:** transactions from the isolation event to standby promotion commit.
+- **Detection latency:** completed transactions from fault activation to diagnostic detection; report cycles and transactions separately.
+- **Isolation latency:** transactions from fault activation to isolation commit.
+- **Promotion latency:** transactions from isolation to promotion commit.
 - **Degraded duration:** transactions spent in degraded mode before promotion or unavailability.
-- **Unsafe-valid output count:** transactions where result_valid is asserted but the result differs from the golden result.
-- **Service availability in the model:** valid-output transactions divided by total offered input transactions. Report nominal and degraded availability separately.
+- **Unsafe-valid output count:** responses where `result_valid=1` but data differs from the golden result.
+- **Response completion ratio:** completed response records divided by accepted requests.
+- **Model service availability:** responses with `result_valid=1` divided by accepted requests. Report nominal and degraded result availability separately.
 
-Do not combine these metrics into one opaque “reliability percentage.” State denominators and excluded scenarios. Common-mode and voter failures are not to be quietly excluded; report them in a separate limitation table.
+Do not combine metrics into one opaque reliability percentage. State denominators, exclusions, and fault assumptions. Report common-mode and voter/management faults separately.
 
 ## 8. Parameter sweeps
 
-After directed tests pass, vary (initial deterministic baseline: M=2, Q=3, response timeout=2 cycles):
+Initial deterministic baseline: M=2, Q=3, timeout=2 cycles, CAL_OFFSET=16.
 
-- mismatch persistence threshold M in {1, 2, 3, 4};
-- standby qualification window Q in {1, 3, 5};
-- response timeout in {1, 2, 3} cycles;
-- transient fault duration;
-- persistent fault onset sample;
-- omission duration / response deadline;
+After directed tests pass, vary:
+
+- M in {1,2,3,4};
+- Q in {1,3,5};
+- response timeout in {1,2,3} cycles;
+- transient duration and persistent fault onset;
+- omission duration;
 - fault target replica;
 - single-replica versus multi-replica/common-cause injection.
 
-The experiment runner must preserve the exact YAML configuration and random seed. Start with a deterministic campaign before randomised campaigns.
+Begin with deterministic campaigns. Randomised campaigns must retain the exact configuration and seed.
 
-## 9. Regression and evidence policy
+## 9. Regression evidence policy
 
-Every run must retain:
+Every run retains:
 
 - commit hash;
-- simulator name and version;
+- simulator name/version;
 - command line and generics;
 - configuration file;
-- random seed, if any;
+- random seed, if applicable;
 - simulator log;
 - assertion summary;
-- metrics CSV/JSON;
-- waveform file for selected representative failures and passing cases.
+- machine-readable metrics CSV/JSON;
+- waveform for selected representative passing/failing cases.
 
-A waveform screenshot alone is not sufficient proof of a test pass. The testbench must have assertions and machine-readable pass/fail output.
+A waveform screenshot alone is not sufficient proof of a test pass.
 
-## 10. Exit criteria for implementation phases
+## 10. Software test plan
 
-- **Phase 1 (toolchain):** clean checkout, GHDL version shown, GTKWave opens a known waveform, baseline smoke test documented.
-- **Phase 2 (TMR):** all consensus unit tests and fault-free integration tests pass.
-- **Phase 3 (diagnosis):** mismatch threshold and all directed single-replica fault cases pass.
-- **Phase 4 (management):** all specified system-mode transitions pass.
-- **Phase 5 (recovery):** standby qualification, failed qualification, and promotion cases pass.
-- **Phase 6 (campaigns):** all deterministic campaigns pass; random campaigns replay from seed.
-- **Phase 7 (analysis):** metrics are computed from raw run records and independently spot-checked.
+| Test ID | Software area | Expected result |
+|---|---|---|
+| TB-SW-001 | Configuration validation | Reject unknown keys, invalid replica IDs, non-positive thresholds/timeouts, malformed schedules, and impossible profile combinations |
+| TB-SW-002 | Campaign execution | Invoke the selected simulator with exact generics/configuration and preserve exit status/logs |
+| TB-SW-003 | Results aggregation | Parse run outputs, compute defined metrics, and preserve raw data and denominators |
+| TB-SW-004 | Reproducibility/replay | Re-run from stored configuration and seed; record tool/version and compare deterministic outputs |
+| TB-SW-005 | Regression failure propagation | A compile error, failed assertion, or designated fatal warning produces a non-zero regression exit status |
 
-## 11. Claims boundary
+## 11. Phase exit criteria
 
-Results establish only behaviour of the RTL model and the explicitly injected fault models. They do not establish physical FPGA behaviour, radiation reliability, hardware fault coverage, timing closure, power, or certification compliance.
+- **Phase 1 — toolchain:** clean checkout, GHDL version recorded, GTKWave opens a known waveform, smoke-test command documented.
+- **Phase 2 — static TMR:** consensus unit tests and fault-free integration tests pass.
+- **Phase 3 — diagnosis:** mismatch threshold and directed single-replica fault cases pass.
+- **Phase 4 — management:** persistent mode and role transitions pass.
+- **Phase 5 — recovery:** standby qualification, failed qualification, and promotion tests pass.
+- **Phase 6 — campaigns:** deterministic campaigns pass; random campaigns replay from seed.
+- **Phase 7 — analysis:** metrics are computed from raw records and independently spot-checked.
+
+## 12. Claims boundary
+
+Results establish only behaviour of the RTL model and explicitly injected fault models. They do not establish physical FPGA behaviour, radiation reliability, hardware fault coverage, timing closure, power, or certification.

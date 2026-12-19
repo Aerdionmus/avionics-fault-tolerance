@@ -1,31 +1,36 @@
 requirement_id,short_description,verification_ids,verification_level
-FR-001,Accept synchronous sample request,TB-INT-001,integration
-FR-002,Four deterministic processing replicas,TB-UNIT-001,unit
+FR-001,Synchronous request acceptance and reset,TB-INT-001,integration
+FR-002,Four deterministic processing replicas,TB-UNIT-001|TB-INT-001,unit+integration
 FR-003,Initial active and standby roles,TB-INT-001,integration
 FR-004,Full-record exact equality,TB-UNIT-002,unit
 FR-005,Triplex valid-pair consensus,TB-UNIT-002|TB-INT-002,unit+integration
-FR-006,Unique outlier diagnosis,TB-UNIT-003,integration
-FR-007,One-off mismatch does not isolate,TB-UNIT-004|TB-INT-006,unit+integration
-FR-008,Isolate after M consecutive outlier transactions,TB-UNIT-004|TB-INT-002|TB-INT-013,unit+integration
-FR-009,No invented result without unique pair,TB-UNIT-002|TB-INT-008,unit+integration
+FR-006,Unique outlier diagnosis,TB-UNIT-003,unit
+FR-007,No isolation before M threshold,TB-UNIT-004|TB-INT-006,unit+integration
+FR-008,Isolation after M consecutive outliers,TB-UNIT-004|TB-INT-002|TB-INT-013,unit+integration
+FR-009,No result without valid matching pair,TB-UNIT-002|TB-INT-008,unit+integration
 FR-010,Degraded mode after isolation,TB-INT-002,integration
-FR-011,Duplex agreement marks degraded output,TB-INT-003,integration
-FR-012,Suppress output on degraded disagreement or timeout,TB-INT-003,integration
-FR-013,Warm standby does not vote before promotion,TB-INT-001,integration
-FR-014,Require Q matching samples before promotion,TB-UNIT-005|TB-INT-004,integration
-FR-015,Failed qualification resets streak,TB-UNIT-005|TB-INT-005,unit+integration
-FR-016,Promotion at clock boundary,TB-INT-004,integration
-FR-017,Old replica remains quarantined,TB-INT-004,integration
-FR-018,Expose status and masks,TB-INT-001|TB-INT-002,integration
-FR-019,Fault injection outside synthesizable RTL,Code review,static review
-FR-020,Independent golden model,Testbench review,static review
-FR-021,Support static TMR and warm-spare profiles,Campaign runner tests,software tests
-FR-022,Record config seed tool version logs and metrics,Campaign runner tests,software tests
-NFR-001,numeric_std and standard packages,Static review / compile,static+compile
-NFR-002,VHDL-2002-compatible subset,Compile,compile
-NFR-003,Modular entities and interfaces,Architecture/code review,review
-NFR-004,Deterministic regression and seed replay,Repeat-run comparison,regression
-NFR-005,Assertions and fatal warnings fail regression,CI/local regression,regression
-NFR-006,Machine-readable results,Campaign runner tests,software tests
-NFR-007,No unsupported hardware or certification claims,Documentation review,review
+FR-011,Duplex agreement produces degraded result,TB-INT-003,integration
+FR-012,Suppress result on degraded disagreement/timeout,TB-INT-003,integration
+FR-013,Standby excluded from triplex vote,TB-INT-001,integration
+FR-014,Q consecutive post-isolation matches before promotion,TB-UNIT-005|TB-INT-004,unit+integration
+FR-015,Failed standby qualification resets streak,TB-UNIT-005|TB-INT-005,unit+integration
+FR-016,Atomic promotion at Q-th close edge,TB-INT-004,integration
+FR-017,Old replica quarantined and D active after promotion,TB-INT-004,integration
+FR-018,Expose status and response quality,TB-INT-001|TB-INT-002,integration
+FR-019,Fault injection outside synthesizable RTL,Static review,static
+FR-020,Independent golden model,TB-UNIT-001|TB-INT-001,unit+integration
+FR-021,Support three architecture profiles,TB-SW-001,software
+FR-022,"Record configuration, seed, tool, logs, metrics",TB-SW-002,software
+FR-023,Every accepted request completes exactly one response,TB-UNIT-006|TB-UNIT-007|TB-INT-008,unit+integration
+FR-024,Response stable under backpressure,TB-UNIT-006,unit
+FR-025,Late/stale response cannot contaminate later transaction,TB-UNIT-007|TB-INT-014,unit+integration
+FR-026,Pre-isolation shadow monitoring without qualification streak,TB-INT-001,integration
+FR-027,Q-th response degraded; next uses promoted set,TB-INT-004,integration
+NFR-001,Use standard IEEE numeric packages,Static review/compile,static+compile
+NFR-002,Conservative VHDL-2002 subset,Compile,compile
+NFR-003,Modular independently testable entities,Architecture/code review,review
+NFR-004,Deterministic regression and seed replay,TB-SW-004,software
+NFR-005,Fatal assertion/error fails regression,TB-SW-005,software/regression
+NFR-006,Machine-readable retained results,TB-SW-003,software
+NFR-007,No unsupported hardware/certification claims,Documentation review,review
 NFR-008,One documented baseline test command,Clean-checkout test,system

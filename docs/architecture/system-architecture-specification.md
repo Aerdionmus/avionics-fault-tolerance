@@ -1,35 +1,35 @@
 # System Architecture Specification (SAS)
 
-**Document ID:** SAS-AVFT-001  
-**Version:** 0.1 — proposed baseline  
-**Date:** 2026-12-19  
+**Document ID:** SAS-AVFT-001<br>
+**Version:** 0.2 — approved working baseline<br>
+**Date:** 2026-12-19<br>
 **Status:** Draft for review; not an implementation authorization
 
 ## 1. Purpose
 
-Specify a simulation-first RTL architecture for studying redundancy management on an avionics-inspired deterministic sensor-processing workload. This document constrains the implementation so that the project remains achievable without a physical FPGA board.
+Specify a simulation-first VHDL RTL architecture for studying redundancy management on an avionics-inspired deterministic sensor-processing workload. The project is deliberately simulation-only and does not require a physical FPGA board.
 
 ## 2. System boundary
 
 ### 2.1 In scope
 
-- A single synchronous clock domain.
+- One synchronous clock domain and synchronous active-low reset.
 - Four logically independent processing replicas: three active and one warm standby.
-- Identical deterministic processing of a common input sample.
+- Identical deterministic processing of a captured input sample.
 - Full-record exact consensus over `(valid, sequence_id, data)`.
-- Detection of a unique outlier when two active replicas agree and the third does not.
-- Persistence/debounce before isolating a repeatedly inconsistent replica.
-- Standby qualification against the two surviving replicas.
-- Logical role reassignment at a clock boundary.
-- A degraded mode and output suppression when a valid consensus cannot be established.
-- Testbench-only fault injection and repeatable simulation campaigns.
+- Unique-outlier diagnosis when two active replicas agree and the third does not.
+- Transaction-counted persistence filtering before isolation.
+- Degraded duplex operation after one isolation.
+- Post-isolation standby qualification and atomic logical promotion.
+- Explicit distinction between transaction completion and result validity.
+- Testbench-only fault injection, assertions, and repeatable campaigns.
 
 ### 2.2 Out of scope
 
-- Physical FPGA implementation, board bring-up, timing closure, power measurement, or resource utilisation.
-- FPGA configuration-memory SEU injection, scrubbing, or dynamic partial reconfiguration.
+- Physical FPGA implementation, board bring-up, timing closure, power, or resource utilisation.
+- Configuration-memory SEU injection, scrubbing, partial reconfiguration, or radiation testing.
 - Real sensor interfaces, ARINC 653, AFDX, CAN, or physical inter-channel networks.
-- Multi-clock/asynchronous lane operation.
+- Multi-clock/asynchronous operation.
 - Full implementation of the DLR RMC/CLI/CCI framework or generation of FPGA IP.
 - Actual flight-control laws, flight dynamics, or operational aircraft data.
 - Certification or compliance claims against DO-254, DO-178C, ARP4754A, or ARP4761A.
@@ -37,258 +37,201 @@ Specify a simulation-first RTL architecture for studying redundancy management o
 
 ## 3. Terminology
 
-- **Replica / processing lane:** One instance of the deterministic processing function. The project uses “replica” in its own model to avoid conflating the DLR paper's channel and lane hierarchy.
+- **Replica:** One instance of the deterministic processing function.
 - **Active replica:** A replica whose result participates in operational consensus.
-- **Warm standby:** A replica that processes the same input stream but is excluded from voting until promoted.
-- **Consensus:** Two or more active replicas produce the same complete valid result record for the same input sequence.
-- **Outlier:** The one active replica whose complete record differs when the other two active replicas agree. This identifies inconsistency; it does not prove the outlier's internal root cause.
-- **Quarantine / isolation:** A replica is excluded from operational voting.
-- **Promotion:** A qualified warm-standby replica takes the place of an isolated active replica.
-- **Golden reference:** Testbench-side expected result, independent of the DUT. It is used for evaluation and is not an operational voter input.
+- **Warm standby:** D, which processes the same captured transaction but is excluded from triplex voting until promoted.
+- **Shadow monitoring:** Pre-isolation observation of D for analysis only; no promotion streak is accumulated.
+- **Consensus:** At least two active replicas produce the same complete valid record for the same transaction.
+- **Unique outlier:** The one active replica whose complete record differs or is unavailable while the other two provide a valid matching pair.
+- **Isolation/quarantine:** Exclusion of a replica from operational voting.
+- **Promotion:** Atomic role change that makes qualified D active in place of the isolated replica.
+- **Response completion:** Retirement-capable response to an accepted request, regardless of whether a trustworthy result exists.
+- **Result validity:** Whether the completed response contains a trustworthy result under the stated voting policy.
+- **Golden reference:** Independent testbench-side expected result; never an operational voter input.
 
 ## 4. Design assumptions
 
-A1. All four replicas share one clock and reset in the first implementation.  
-A2. The workload is deterministic and stateless: each output depends only on the current input sample and fixed configuration. This makes a warm standby meaningfully synchronised without state-transfer logic.  
-A3. All replicas receive the same input sample and sequence identifier.  
-A4. The initial fault model injects faults at the replica output/interface boundary. It does not model transistor-level, routing, configuration-memory, radiation, metastability, or physical communication faults.  
-A5. The voter and Management Unit are trusted in the baseline architecture. Fault injection into these single points of failure is used to document limitations, not to claim protection against them.  
-A6. No more than one active replica is assumed faulty for successful TMR masking and unique-outlier diagnosis. Multi-replica and common-cause faults are negative/limitation tests.  
-A7. A single matching pair is necessary for a valid triplex consensus. If all three complete records differ, no majority is inferred.  
-A8. A standby promotion is a logical RTL role change, not FPGA partial reconfiguration.
+A1. All four replicas share one clock and synchronous reset.<br>
+A2. The workload is deterministic and stateless; each output depends only on the current sample and fixed configuration.<br>
+A3. All replicas receive the same captured sample and sequence identifier.<br>
+A4. Faults are injected at replica output/interface boundaries; transistor, routing, configuration-memory, radiation, metastability, and physical communication faults are not modelled.<br>
+A5. The voter and Management Unit are trusted in the baseline architecture. Their failure is a limitation case, not a protected fault class.<br>
+A6. Successful TMR masking and unique-outlier diagnosis assume no more than one active replica is faulty at a time.<br>
+A7. A valid matching pair is necessary for a triplex result. No majority is inferred from three distinct records.<br>
+A8. Promotion is a logical RTL role change, not FPGA partial reconfiguration.<br>
+A9. One request may be outstanding. The system does not accept another request until the previous response is consumed.<br>
+A10. Sequence IDs are unique within each campaign; wraparound is excluded from v0.2.
 
 ## 5. Workload model
 
-Use a small, deterministic 16-bit sensor-conditioning transform as a representative workload. The exact transform and arithmetic semantics (including overflow/saturation) must be frozen in the requirements before RTL work. It is a synthetic verification workload, not an air-data equation, flight-control law, or certified sensor algorithm.
+The initial synthetic workload is unsigned saturating offset addition:
 
-Each result record comprises:
+`result = min(sample_data + CAL_OFFSET, 65535)`
 
-- `valid`: indicates whether the result is available for this sample;
-- `sequence_id`: identifies the input sample being processed;
-- `data`: the 16-bit processed value.
+The input and result are 16-bit unsigned values. `CAL_OFFSET` is a non-negative generic in 0..65535, default 16. The arithmetic uses an extended intermediate width so saturation is explicit. This workload is a deterministic verification function, not an air-data equation, physical sensor model, flight-control law, or certified algorithm.
 
-The consensus unit compares the complete record. It must not perform independent bitwise majority voting that could construct a word not produced by any replica.
+Each replica record contains `valid`, `sequence_id`, and `data`. Equality compares the complete record: both records valid, same sequence ID, and same data. The voter must not perform independent bitwise majority voting that could create a hybrid word no replica produced.
 
 ## 6. Logical architecture
 
-### 6.0 Architecture overview
-
 ```mermaid
 flowchart LR
-    IN[Sample + sequence ID] --> A[Replica A — active]
-    IN --> B[Replica B — active]
-    IN --> C[Replica C — active]
-    IN --> D[Replica D — warm standby]
-    A --> V[Exact consensus unit]
-    B --> V
-    C --> V
-    V --> M[Mismatch monitor + Management Unit]
-    D --> Q[Standby qualifier]
-    M --> O[Output supervisor]
-    M --> Q
-    Q --> M
-    O --> OUT[Valid / degraded / invalid result]
-    M --> STATUS[Mode and health status]
+    IN[Accepted sample + sequence ID] --> REG[Transaction register]
+    REG --> A[Replica A — active]
+    REG --> B[Replica B — active]
+    REG --> C[Replica C — active]
+    REG --> D[Replica D — standby]
+    A --> FI[TB fault adapters]
+    B --> FI
+    C --> FI
+    D --> Q[Standby monitor / qualifier]
+    FI --> V[Exact-record consensus]
+    V --> MM[Mismatch monitor]
+    MM --> MU[Management Unit]
+    Q --> MU
+    V --> OS[Response supervisor]
+    MU --> OS
+    OS --> RESP[Completed response record]
+    MU --> STATUS[Current mode and replica masks]
 ```
 
-Fault injection adapters and the golden reference exist only in the testbench around the RTL interfaces; they are intentionally omitted from the operational data path.
+The fault adapters and golden reference are testbench-only. They are not part of the synthesizable operational data path.
 
-### 6.1 Top-level data path
+### 6.1 Components
 
-`input_sample + sequence_id` fans out to replicas A, B, C, and D. A, B, and C are initially active. D is warm standby. Each replica returns a result record. The consensus unit examines only the active set. The Management Unit receives consensus diagnostics and channel health information. The output supervisor publishes data only when the selected operating mode permits it.
-
-### 6.2 Components
-
-| Component | Responsibility | Synthesizable RTL? | Verification owner |
+| Component | Responsibility | Synthesizable? | Verification |
 |---|---|---:|---|
-| `processing_replica` | Deterministic sensor-conditioning workload | Yes | Unit testbench |
-| `replica_interface` | Carries result, valid, and sequence metadata | Yes | Unit/integration testbench |
-| `consensus_unit` | Full-record pairwise comparison; selected result; agreement and outlier metadata | Yes | Exhaustive directed unit tests |
-| `mismatch_monitor` | Per-replica consecutive mismatch counters and timeout tracking | Yes | Unit/integration testbench |
-| `management_unit` | System mode and replica health/role lifecycle | Yes | FSM testbench |
-| `standby_qualifier` | Requires a configured window of matching standby samples | Yes | Unit/integration testbench |
-| `output_supervisor` | Validity, quality/degraded indication, fail-silent output policy | Yes | Integration testbench |
-| `fault_injector` | Injects controlled faults into result interfaces | **No; testbench only** | Fault campaign |
-| `golden_model` | Computes expected result independently | **No; testbench only** | Testbench oracle |
-| Python campaign runner | Reads experiment configuration, invokes simulations, aggregates outputs | Software tooling | Script tests |
+| `processing_replica` | Deterministic saturating-offset transform | Yes | Unit |
+| `transaction_controller` | Request capture, one-outstanding sequencing, collection deadline, response retirement | Yes | Unit/integration |
+| `replica_interface` | Carries valid, sequence, and data records | Yes | Unit/integration |
+| `consensus_unit` | Full-record comparison, selected record, agreement/outlier metadata | Yes | Directed/exhaustive unit |
+| `mismatch_monitor` | Per-replica consecutive unique-outlier counters | Yes | Unit/integration |
+| `management_unit` | Persistent mode and replica role lifecycle | Yes | FSM/integration |
+| `standby_qualifier` | Post-isolation Q-consecutive matching window | Yes | Unit/integration |
+| `response_supervisor` | Always-completing response, result-valid and quality policy | Yes | Unit/integration |
+| `fault_injector` | Controlled interface faults | No; testbench only | Fault campaigns |
+| `golden_model` | Independent expected-result calculation | No; testbench only | Oracle checks |
+| Python campaign runner | Configuration validation, simulator invocation, aggregation | Software tooling | Software tests |
 
-### 6.3 Proposed signal-level interfaces
+### 6.2 Roles
 
-The proposed entity ports and cycle-level handshake are defined in `interface-control-document.md`. The following is the intended logical contract, not final VHDL syntax.
-
-**System inputs**
-
-- `clk`, active-low synchronous reset `rst_n`
-- `sample_valid`, `sample_ready`
-- `sample_sequence_id`
-- `sample_data[15:0]`
-
-**Replica result interface (per replica)**
-
-- `result_valid`
-- `result_sequence_id`
-- `result_data[15:0]`
-
-**System outputs**
-
-- `result_valid`, `result_ready`
-- `result_sequence_id`
-- `result_data[15:0]`
-- `result_quality` (`NOMINAL`, `DEGRADED`, `INVALID`)
-- `system_mode`
-- `active_replica_mask[3:0]`
-- `isolated_replica_mask[3:0]`
-- `suspect_replica_mask[3:0]`
-- one-cycle diagnostic/event indicators, where appropriate
-
-### 6.4 Initial roles
-
-| Replica | Initial role | Voting participation |
+| Replica | Initial role | Voting |
 |---|---|---|
 | A | Active | Yes |
 | B | Active | Yes |
 | C | Active | Yes |
-| D | Warm standby | No; shadow processing/qualification only |
+| D | Warm standby / shadow monitoring | No |
 
-After a successful promotion, D becomes active and the isolated replica remains quarantined. Automatic reintegration of the quarantined replica is deferred.
+After one active replica is isolated, D enters qualification. On promotion, D becomes active and the isolated replica remains quarantined. No spare remains. Automatic reintegration is deferred.
 
-## 7. Consensus and diagnosis policy
+## 7. Consensus and response policy
 
-### 7.1 Record equality
+### 7.1 Triplex mode
 
-Two records agree only when both are valid and their `sequence_id` and `data` fields match exactly. Invalid or stale/mismatched sequence results do not count as a matching vote.
+- Three matching valid records: complete a response with `result_valid=1`, `quality=NOMINAL`.
+- Exactly one matching pair: complete a response using the matching record. Before the M threshold, quality is nominal and the outlier is diagnostic-only. On the M-th consecutive unique-outlier transaction, isolate the outlier at response close and mark that transaction degraded.
+- No valid matching pair: complete a response with `result_valid=0`, `quality=INVALID`. No outlier is uniquely identified and all outlier streaks are cleared.
 
-### 7.2 Three-active mode
+### 7.2 Persistence filter
 
-- If all three active records match, publish the common record with `NOMINAL` quality.
-- If exactly one pair matches, publish the matching record and flag the third replica as an outlier candidate.
-- If no pair matches, publish `result_valid = 0`, set quality to `INVALID`, and report `NO_CONSENSUS` for that sample. No channel is isolated solely from an ambiguous all-different observation.
+M counts consecutive completed transactions in which the same active replica is the unique outlier. A clean three-way match resets all streaks. A unique outlier increments that replica and resets the others. An all-different/no-pair outcome clears all streaks. A missing/invalid replica is a unique outlier only if the other two provide a valid matching pair.
 
-### 7.3 Persistence filter
+### 7.3 Degraded duplex
 
-A one-sample disagreement is reported and masked when a unique pair exists, but it does not necessarily trigger isolation. The same replica must be the unique outlier for `M` consecutive completed sample transactions before it is isolated. A clean matching sample resets that replica's consecutive counter. `M` is a generic/configurable experiment parameter; the first deterministic baseline uses `M = 2`, with a planned sweep of 1, 2, 3, and 4.
+After isolation, both surviving active replicas must provide identical valid records for the same sequence by the collection deadline. If they agree, complete the response with `result_valid=1`, `quality=DEGRADED`. If either is missing or they disagree, complete the response with `result_valid=0`, `quality=INVALID`.
 
-### 7.4 Degraded two-active mode
+Duplex agreement is not TMR majority protection. Documentation must not describe degraded duplex as equivalent to TMR.
 
-After isolating one active replica, two active replicas remain. Their agreement is not a majority in the TMR sense. The prototype may publish their result only when both complete records match, and it must mark the output `DEGRADED`. If they disagree or either misses the deadline, suppress the output (`INVALID`). Documentation and reports must not describe this as TMR-level protection.
+### 7.4 Transaction completion
 
-### 7.5 No-consensus mode
-
-Whenever no valid matching pair exists in triplex mode, or the two remaining replicas disagree in degraded mode, the result supervisor must suppress the sample. It must not silently reuse stale data as a valid current result.
+Every accepted request produces exactly one response. `response_valid` indicates a completed response waiting for consumer acceptance. `result_valid` indicates whether that response carries a trustworthy result. An invalid result must not block response retirement or future requests.
 
 ## 8. Standby qualification and promotion
 
-D processes the same stateless input stream but does not participate in operational consensus.
+Before isolation, D is monitored in shadow mode but does not accumulate a qualification streak.
 
-Promotion is permitted only when:
+After isolation, D must match the two surviving active replicas for Q consecutive completed transactions. A missing, invalid, late, or mismatching standby record resets the streak. The surviving pair must also agree. Promotion is committed atomically at the response-closing edge of the Q-th qualifying transaction. That Q-th response is degraded because D was standby during its processing; the next transaction uses the promoted triplex active set. The isolated replica remains quarantined.
 
-1. One active replica has been isolated following the configured persistence rule.
-2. The two remaining active replicas agree on complete records for the same sequence identifiers.
-3. D agrees with that pair for `Q = 3` consecutive valid sample transactions in the initial baseline; the planned sweep is 1, 3, and 5.
-4. The promotion decision is committed on a clock boundary.
+The workload is stateless, so no state checkpoint transfer is required. If stateful processing is introduced, the architecture must be revised to specify state synchronisation.
 
-If any qualification sample fails, the qualification counter resets. If D fails qualification, the system remains degraded and D is not promoted. The isolated replica remains quarantined. Reintroducing it is a future extension.
+## 9. Persistent system modes and replica health
 
-Because the workload is stateless and synchronous, this qualification method does not require state checkpoint transfer. If the workload becomes stateful, the architecture must be revised to specify state synchronisation; simply comparing outputs will not be sufficient.
-
-## 9. System modes and replica health
-
-### 9.1 System modes
+Persistent system modes:
 
 - `INITIALISING`
 - `TRIPLEX_NOMINAL`
 - `TRIPLEX_SUSPECT`
 - `DEGRADED_DUPLEX`
 - `SPARE_QUALIFYING`
-- `PROMOTION_COMMIT`
-- `NO_CONSENSUS`
-- `UNAVAILABLE`
+- `TRIPLEX_RECOVERED` (three active replicas; no spare remains)
 
-### 9.2 Replica health states
+`NO_CONSENSUS` and `UNAVAILABLE` are transaction outcomes, not sticky persistent system modes. They are represented in the response record by `result_valid=0`, `quality=INVALID`, and appropriate diagnostics.
+
+Replica health states:
 
 - `ACTIVE`
-- `STANDBY`
+- `STANDBY_SHADOW`
+- `STANDBY_QUALIFYING`
+- `STANDBY_READY`
 - `SUSPECT`
 - `ISOLATED`
 - `QUARANTINED`
 
-System mode and replica health are separate concepts; do not collapse both into one overgrown FSM.
+The system mode and per-replica health state are separate concepts.
 
-### 9.3 Main transitions
+## 10. Fault model and limitations
 
-| Current mode | Condition | Action / next mode |
-|---|---|---|
-| INITIALISING | A/B/C provide valid initial records; initial configuration loaded | TRIPLEX_NOMINAL; D begins/continues standby qualification |
-| TRIPLEX_NOMINAL | All three agree | Remain TRIPLEX_NOMINAL; publish nominal result |
-| TRIPLEX_NOMINAL | Unique pair; outlier streak below M | TRIPLEX_SUSPECT; publish pair result as nominal, raise diagnostic |
-| TRIPLEX_SUSPECT | Outlier clears | Return TRIPLEX_NOMINAL; clear its consecutive mismatch streak |
-| TRIPLEX_SUSPECT | Same outlier persists for M transactions | Isolate outlier; enter DEGRADED_DUPLEX |
-| Any triplex mode | No unique pair | NO_CONSENSUS for the affected sample; suppress output |
-| DEGRADED_DUPLEX | Remaining pair agrees; D has not met Q | Remain DEGRADED_DUPLEX; publish degraded result |
-| DEGRADED_DUPLEX | Remaining pair and D agree for Q consecutive samples | SPARE_QUALIFYING then PROMOTION_COMMIT |
-| PROMOTION_COMMIT | Role update completes atomically | TRIPLEX_NOMINAL with D active; old replica quarantined; no spare remains |
-| DEGRADED_DUPLEX | Remaining pair disagrees or misses deadline | UNAVAILABLE for that sample; suppress output |
-| Any mode | Reset | INITIALISING; clear counters and restore initial roles |
+Supported replica-output fault injections:
 
-The precise cycle-by-cycle sequencing of sample completion, mismatch counting, and role commitment must be written in a timing table before coding.
-
-## 10. Fault model
-
-### 10.1 Supported replica-output fault injections
-
-- Single-bit transient corruption.
-- Multi-bit transient corruption.
+- Single-bit and multi-bit transient corruption.
 - Persistent stuck-at-zero and stuck-at-one data.
 - Persistent arbitrary wrong data.
-- Omission (`valid = 0`).
+- Omission (`valid=0`).
 - Delayed/stale sequence response and timeout.
-- A finite-duration burst.
-- Two-replica/common-cause faults as limitation tests.
+- Finite-duration burst corruption.
+- Two-replica/common-cause faults as negative/limitation tests.
 
-### 10.2 Diagnostic limitations to test and document
+Limitations:
 
 - Two faulty replicas can agree on the same wrong record and defeat majority voting.
-- If all three active records differ, the voter cannot identify a correct result from those records alone.
-- A common-mode defect in all replicas can produce unanimous but incorrect output.
-- The voter and Management Unit are trusted single points of failure in the baseline design.
-- The model does not inject physical configuration-memory upsets or model radiation effects.
-- One arbitrary faulty replica does not make this a general Byzantine fault-tolerant protocol.
+- Three distinct records provide no basis for selecting a correct result.
+- A common-mode defect can produce unanimous but incorrect output.
+- The voter and Management Unit are trusted single points of failure.
+- Physical configuration-memory upsets and radiation effects are not modelled.
+- The system is not a general Byzantine fault-tolerant protocol.
 
-## 11. Interface and timing contract
+## 11. Timing and interface contract
 
-The proposed external handshake and signal meanings are defined in `interface-control-document.md`. The initial system permits one outstanding sample transaction: a request is accepted using `sample_valid/sample_ready`; responses are held using `result_valid/result_ready`. The design is synchronous, single-clock, and follows the one-cycle nominal replica-response contract specified in the ICD. A bounded collection window handles omissions/delays. `M` and `Q` count completed sample transactions, not raw clock cycles. This deliberately trades throughput for a simpler and auditable first implementation.
+The ICD is authoritative for signal semantics and cycle-level timing. The key contract is: request accepted at t0; transaction register captures the request; replica records settle after t0; collection closes at t0+W; the response is registered after that closing edge; response fields remain stable until consumed. A new request is blocked until response consumption.
+
+No implementation may rely on one clocked process observing another process's newly assigned signal value on the same edge. M and Q count completed transactions, not clock cycles.
 
 ## 12. Configuration model
 
-The later experiment runner will read YAML and map supported settings to VHDL generics and testbench scenario inputs. YAML is not parsed inside synthesizable RTL.
+The later Python campaign runner reads YAML and maps supported settings to VHDL generics and testbench scenarios. YAML is not parsed inside synthesizable RTL.
 
-Initial configuration fields:
+Initial fields: architecture profile (`static_tmr`, `tmr_diagnosis`, `triplex_warm_spare`), data width, sequence width, M, Q, response timeout, CAL_OFFSET, fault scenario list, target replica, fault type, start transaction, duration, payload/mask, and deterministic seed.
 
-- architecture profile (`static_tmr`, `triplex_warm_spare`)
-- data width and sequence width
-- mismatch persistence threshold `M`
-- standby qualification window `Q`
-- lane response deadline
-- fault scenario list, target replica, fault type, start sample, duration, payload/mask, and deterministic seed
-
-The schema must reject unknown fields, invalid replica identifiers, non-positive timing values, impossible active/standby combinations, and malformed scenarios.
+Reject unknown fields, invalid replica IDs, non-positive timing values, impossible active/standby combinations, and malformed scenarios.
 
 ## 13. Candidate experimental contribution
 
-The implementation itself is not claimed to be novel. Candidate contribution:
+The implementation is not claimed to be novel. Candidate contribution:
 
-> A reproducible, configuration-driven RTL experiment workflow for comparing static TMR with a guarded warm-standby admission and recovery policy under specified transient, persistent, omission, and multi-replica fault scenarios, with explicit measurement of output correctness, false isolation, detection latency, degraded duration, and recovery latency.
+> A reproducible, configuration-driven RTL experiment workflow comparing static TMR, persistence-based diagnosis, and guarded warm-standby admission/recovery under specified transient, persistent, omission, and multi-replica fault scenarios, with explicit measurement of output correctness, false isolation, detection/isolation latency, degraded duration, promotion latency, and unsafe-valid outputs.
 
-The research-gap claim remains provisional until a broader search compares this exact combination against existing TMR-plus-spare, fault-management, model-based FDIR, and automated fault-campaign frameworks.
+This remains provisional until broader prior-art review of diagnosis debounce, spare qualification, and comparable TMR-plus-spare systems is completed.
 
-## 14. Architecture approval gates
+## 14. Approval gates
 
-Do not start RTL implementation until the following are approved:
+Do not start RTL implementation until the following are approved together:
 
-- exact synthetic workload and arithmetic semantics;
-- reset and sample timing semantics;
-- cycle-level definition of `M`, `Q`, and timeout;
-- output policy in triplex, degraded, no-consensus, and unavailable modes;
+- synthetic workload and arithmetic semantics;
+- request/response completion and result-valid semantics;
+- cycle-level timing and collection deadline;
+- M and Q counting and reset semantics;
+- triplex, degraded, no-consensus, and unavailable response policies;
+- standby shadow/qualification/promotion lifecycle;
 - configuration schema;
 - requirements-to-tests traceability;
-- repository/toolchain smoke-test procedure.
+- clean-checkout toolchain smoke-test procedure.
