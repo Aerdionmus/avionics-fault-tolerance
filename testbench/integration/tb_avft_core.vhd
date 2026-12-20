@@ -206,6 +206,26 @@ architecture test of tb_avft_core is
         end loop;
     end procedure wait_qualification_idle_gap;
 
+    procedure check_recovered_b_outlier_records(
+        expected_sequence_id : in std_logic_vector(15 downto 0);
+        expected_data : in std_logic_vector(15 downto 0)
+    ) is
+    begin
+        assert adapter_b_valid = '1' and
+               adapter_c_valid = '1' and
+               adapter_d_valid = '1' and
+               adapter_b_sequence_id = expected_sequence_id and
+               adapter_c_sequence_id = expected_sequence_id and
+               adapter_d_sequence_id = expected_sequence_id
+            report "recovered outlier records were not all valid for the current sequence"
+            severity error;
+        assert adapter_c_data = expected_data and
+               adapter_d_data = expected_data and
+               adapter_b_data /= expected_data
+            report "recovered voter inputs did not contain a matching C/D pair and B outlier"
+            severity error;
+    end procedure check_recovered_b_outlier_records;
+
     procedure submit_and_wait_for_response(
         scenario_name : in string;
         sample_value : in std_logic_vector(15 downto 0);
@@ -1293,7 +1313,179 @@ begin
         );
         consume_response(response_ready);
 
-        report "AVFT CORE PHASE 1 AND 3.4.3.2-3.4.3.4 INTEGRATION TESTS PASSED"
+        -- Phase H: recovered-triplex operation after D replaces isolated A.
+        assert system_mode = MODE_TRIPLEX_RECOVERED and
+               active_replica_mask = "1110" and
+               suspect_replica_mask = "0000" and
+               isolated_replica_mask = "0001"
+            report "recovered-triplex tests did not begin with D promoted"
+            severity error;
+
+        persistent_sequence_id :=
+            persistent_sequence_id + to_unsigned(1, persistent_sequence_id'length);
+        submit_duplex_and_wait_for_response(
+            "recovered-triplex unanimous agreement",
+            x"C000",
+            std_logic_vector(persistent_sequence_id),
+            false,
+            false,
+            false,
+            sample_data,
+            sample_sequence_id,
+            sample_valid,
+            fault_enable_b,
+            fault_type_b,
+            data_xor_mask_b,
+            sequence_xor_mask_b,
+            delay_cycles_b,
+            fault_enable_d,
+            fault_type_d,
+            data_xor_mask_d,
+            sequence_xor_mask_d,
+            delay_cycles_d
+        );
+        check_response(
+            "recovered-triplex unanimous agreement",
+            std_logic_vector(persistent_sequence_id),
+            golden_result(x"C000", CAL_OFFSET),
+            RESULT_QUALITY_NOMINAL,
+            '0',
+            '0',
+            "00",
+            MODE_TRIPLEX_RECOVERED,
+            "1110",
+            "0000",
+            "0001"
+        );
+        consume_response(response_ready);
+
+        persistent_sequence_id :=
+            persistent_sequence_id + to_unsigned(1, persistent_sequence_id'length);
+        submit_duplex_and_wait_for_response(
+            "recovered-triplex B outlier",
+            x"D000",
+            std_logic_vector(persistent_sequence_id),
+            true,
+            false,
+            false,
+            sample_data,
+            sample_sequence_id,
+            sample_valid,
+            fault_enable_b,
+            fault_type_b,
+            data_xor_mask_b,
+            sequence_xor_mask_b,
+            delay_cycles_b,
+            fault_enable_d,
+            fault_type_d,
+            data_xor_mask_d,
+            sequence_xor_mask_d,
+            delay_cycles_d
+        );
+        -- Current RTL classifies this valid recovered result as NOMINAL;
+        -- the separate recovered-quality policy decision remains open.
+        check_response(
+            "recovered-triplex B outlier",
+            std_logic_vector(persistent_sequence_id),
+            golden_result(x"D000", CAL_OFFSET),
+            RESULT_QUALITY_NOMINAL,
+            '1',
+            '1',
+            REPLICA_B_ID,
+            MODE_TRIPLEX_RECOVERED,
+            "1110",
+            "0000",
+            "0001"
+        );
+        check_recovered_b_outlier_records(
+            std_logic_vector(persistent_sequence_id),
+            golden_result(x"D000", CAL_OFFSET)
+        );
+        consume_response(response_ready);
+
+        for outlier_transaction_index in 1 to MISMATCH_PERSISTENCE loop
+            persistent_sequence_id :=
+                persistent_sequence_id + to_unsigned(1, persistent_sequence_id'length);
+            submit_duplex_and_wait_for_response(
+                "recovered-triplex repeated B outlier",
+                x"E000",
+                std_logic_vector(persistent_sequence_id),
+                true,
+                false,
+                false,
+                sample_data,
+                sample_sequence_id,
+                sample_valid,
+                fault_enable_b,
+                fault_type_b,
+                data_xor_mask_b,
+                sequence_xor_mask_b,
+                delay_cycles_b,
+                fault_enable_d,
+                fault_type_d,
+                data_xor_mask_d,
+                sequence_xor_mask_d,
+                delay_cycles_d
+            );
+            check_response(
+                "recovered-triplex repeated B outlier",
+                std_logic_vector(persistent_sequence_id),
+                golden_result(x"E000", CAL_OFFSET),
+                RESULT_QUALITY_NOMINAL,
+                '1',
+                '1',
+                REPLICA_B_ID,
+                MODE_TRIPLEX_RECOVERED,
+                "1110",
+                "0000",
+                "0001"
+            );
+            check_recovered_b_outlier_records(
+                std_logic_vector(persistent_sequence_id),
+                golden_result(x"E000", CAL_OFFSET)
+            );
+            consume_response(response_ready);
+        end loop;
+
+        persistent_sequence_id :=
+            persistent_sequence_id + to_unsigned(1, persistent_sequence_id'length);
+        submit_duplex_and_wait_for_response(
+            "recovered-triplex unanimous operation restored",
+            x"F000",
+            std_logic_vector(persistent_sequence_id),
+            false,
+            false,
+            false,
+            sample_data,
+            sample_sequence_id,
+            sample_valid,
+            fault_enable_b,
+            fault_type_b,
+            data_xor_mask_b,
+            sequence_xor_mask_b,
+            delay_cycles_b,
+            fault_enable_d,
+            fault_type_d,
+            data_xor_mask_d,
+            sequence_xor_mask_d,
+            delay_cycles_d
+        );
+        check_response(
+            "recovered-triplex unanimous operation restored",
+            std_logic_vector(persistent_sequence_id),
+            golden_result(x"F000", CAL_OFFSET),
+            RESULT_QUALITY_NOMINAL,
+            '0',
+            '0',
+            "00",
+            MODE_TRIPLEX_RECOVERED,
+            "1110",
+            "0000",
+            "0001"
+        );
+        consume_response(response_ready);
+
+        report "AVFT CORE PHASE 1 AND 3.4.3.2-3.4.3.5 INTEGRATION TESTS PASSED"
             severity note;
         simulation_done <= '1';
         wait;
