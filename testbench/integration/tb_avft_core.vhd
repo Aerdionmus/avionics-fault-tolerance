@@ -2091,6 +2091,7 @@ begin
         variable created_observation_id        : natural := 0;
         variable lane_fault_id                : natural := 0;
         variable reset_event_cycle             : natural := 0;
+        variable reset_event_transaction_index : natural := 0;
         variable pending_reset_cycle            : natural := 0;
         variable pending_reset_time             : time := 0 ns;
         variable pending_reset_phase            : instrumentation_edge_phase_t :=
@@ -2193,11 +2194,16 @@ begin
                 end loop;
 
                 if rst_n = '0' then
+                    reset_event_transaction_index := 0;
+                    if current_transaction_open then
+                        reset_event_transaction_index :=
+                            current_transaction.transaction_index;
+                    end if;
                     initialize_event(
                         working_event,
                         EVENT_RESET_ASSERTED,
                         reset_event_cycle,
-                        0,
+                        reset_event_transaction_index,
                         now,
                         event_phase
                     );

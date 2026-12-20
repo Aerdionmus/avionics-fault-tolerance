@@ -66,8 +66,9 @@ The runner creates a new directory at
 `campaign.yaml`, writes `run_metadata.json` and `ghdl.log`, and gives GHDL an
 isolated `ghdl_work/` directory. It never reuses or overwrites an existing run
 directory. A successful simulator exit is followed only by a presence check
-for `transactions.csv`, `replica_records.csv`, and `events.csv`; full CSV
-validation and metric aggregation are not implemented here.
+for `transactions.csv`, `replica_records.csv`, and `events.csv`. The separate
+evidence validator performs schema and integrity checks; metric aggregation is
+not implemented.
 
 Terminal metadata statuses distinguish configuration, analysis, elaboration,
 simulation, and missing-output failures. Partial files and logs are retained.
@@ -77,3 +78,29 @@ simulation, and missing-output failures. Partial files and logs are retained.
 defined in this phase.
 The result directory is ignored by Git; do not delete run evidence as part of
 routine execution.
+
+## Validate completed evidence
+
+Validate a successful run without changing its metadata or CSV files:
+
+```sh
+python3 -m verification.scripts.validate_evidence \
+  --run-dir verification/results/phase42/<run_id>
+```
+
+The command prints a JSON validation report and returns zero only when all
+metadata, schema, encoding, transaction/replica/event relationships, reset
+semantics, public state snapshots, and recorded arithmetic checks pass. To
+retain the report, provide a new path outside the run directory:
+
+```sh
+python3 -m verification.scripts.validate_evidence \
+  --run-dir verification/results/phase42/<run_id> \
+  --report /path/outside/repository/<run_id>-validation.json
+```
+
+The legacy positional run-directory form remains supported for compatibility.
+Supply exactly one run-directory form: using neither or both is an error.
+The report path is created exclusively; existing files are never overwritten.
+Validation does not modify run evidence, infer missing values, or calculate any
+Phase 4.2 metric.
