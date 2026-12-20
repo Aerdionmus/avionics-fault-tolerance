@@ -67,13 +67,26 @@ architecture structural of avft_core is
     signal replica_c_valid_for_consumers : std_logic;
     signal replica_d_valid_for_consumers : std_logic;
 
-    -- Future Management Unit connections: active replica mask and agreement mask.
+    -- Management Unit and voter feedback signals.
     signal active_replica_mask_internal : std_logic_vector(3 downto 0);
     signal agreement_mask_internal      : std_logic_vector(3 downto 0);
+    signal system_mode_internal          : system_mode_t;
+    signal suspect_replica_mask_internal : std_logic_vector(3 downto 0);
+    signal isolated_replica_mask_internal : std_logic_vector(3 downto 0);
 
     -- Future Mismatch Monitor, Management Unit, and Response Supervisor connections.
     signal voter_outlier_id_valid : std_logic;
     signal voter_outlier_id       : std_logic_vector(1 downto 0);
+
+    -- Reserved until Mismatch Monitor integration; intentionally undriven here.
+    signal isolation_request_internal    : std_logic;
+    signal isolation_replica_id_internal : std_logic_vector(1 downto 0);
+
+    -- Shared with the Management Unit and future Standby Qualifier.
+    signal qualification_enable_internal : std_logic;
+
+    -- Reserved until Standby Qualifier integration; intentionally undriven here.
+    signal promotion_request_internal : std_logic;
 
     -- Future Response Supervisor connections.
     signal selected_result_valid_internal        : std_logic;
@@ -84,6 +97,15 @@ architecture structural of avft_core is
     signal response_valid_from_supervisor : std_logic;
 begin
     captured_sequence_id <= captured_sequence_id_internal;
+    system_mode <= system_mode_internal;
+    active_replica_mask <= active_replica_mask_internal;
+    suspect_replica_mask <= suspect_replica_mask_internal;
+    isolated_replica_mask <= isolated_replica_mask_internal;
+
+    qualification_enable_internal <= '1'
+        when system_mode_internal = MODE_DEGRADED_DUPLEX or
+             system_mode_internal = MODE_SPARE_QUALIFYING
+        else '0';
 
     replica_a_valid_for_consumers <= transaction_pending and replica_a_valid;
     replica_b_valid_for_consumers <= transaction_pending and replica_b_valid;
@@ -132,5 +154,24 @@ begin
             agreement_mask              => agreement_mask_internal,
             outlier_id_valid            => voter_outlier_id_valid,
             outlier_id                  => voter_outlier_id
+        );
+
+    u_management_unit : entity work.management_unit
+        port map (
+            clk                          => clk,
+            rst_n                        => rst_n,
+            transaction_close            => transaction_close,
+            agreement_mask               => agreement_mask_internal,
+            outlier_id_valid             => voter_outlier_id_valid,
+            outlier_id                   => voter_outlier_id,
+            isolation_request            => isolation_request_internal,
+            isolation_replica_id         => isolation_replica_id_internal,
+            standby_qualification_active => qualification_enable_internal,
+            promotion_request            => promotion_request_internal,
+            system_mode                  => system_mode_internal,
+            active_replica_mask          => active_replica_mask_internal,
+            suspect_replica_mask         => suspect_replica_mask_internal,
+            isolated_replica_mask        => isolated_replica_mask_internal,
+            standby_ready                => standby_ready
         );
 end architecture structural;
