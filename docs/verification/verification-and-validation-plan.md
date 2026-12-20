@@ -36,27 +36,27 @@ GHDL is the required baseline simulator. Use a conservative VHDL-2002-compatible
 
 ## 4. Integration and fault-injection test plan
 
-The scenarios below require a system-level integration testbench. Existing unit testbenches verify components independently and do not yet demonstrate integrated wiring or simultaneous closing-edge behavior.
+The scenarios below use a system-level integration testbench. Unit tests verify components independently, while directed integration tests exercise the connected voter, management, qualification, and response paths, including shared closing-edge behavior. Section 4.3 records the completed Phase 4.1 subset; other entries remain planned or are covered by the previously completed unit and integration baseline as stated there. The table is a plan and traceability index, not a claim that every listed requirement has passed.
 
 | Test ID | Scenario | Expected result | Requirements |
 |---|---|---|---|
-| TB-INT-001 | Nominal triplex startup and repeated requests | A/B/C active (`0111`); D is excluded from voting; unanimous records produce nominal responses; one response per request | FR-001–004, FR-013, FR-018, FR-020, FR-026 |
-| TB-INT-002 | Persistent single active replica corruption in initial A/B/C triplex, M=2 | Pair masks fault; first outlier does not isolate; same outlier on the second completed initial-triplex transaction asserts look-ahead; isolation commits on that closing edge and that response is degraded | FR-005–008, FR-010 |
+| TB-INT-001 | Initial A/B/C triplex, warm-standby exclusion, and D shadow monitoring | A/B/C active (`0111`); a D-only disagreement does not affect their vote or report D as an active outlier; more than Q matching D observations before isolation leave `standby_ready=0` | FR-001–004, FR-013, FR-018, FR-020, FR-026 |
+| TB-INT-002 | Persistent unique outlier isolation for A, B, and C in initial triplex | For each target, no isolation before M consecutive unique-outlier transactions; isolation commits on the M-th close with the target-specific masks and degraded response; surviving-pair operation is checked | FR-005–008, FR-010 |
 | TB-INT-003 | Degraded duplex after each possible A/B/C isolation | Exercise masks `0110`, `0101`, and `0011`; matching surviving pairs produce valid degraded results; missing/disagreeing pairs produce completed invalid responses | FR-011–012, FR-023 |
-| TB-INT-004 | D matches surviving pair for Q=3 post-isolation transactions | No promotion before three qualifying closes; the Q-th response is degraded; promotion commits at that close; next transaction uses `1110` | FR-014–017, FR-027 |
+| TB-INT-004 | D matches the surviving pair for Q post-isolation transactions | No promotion before Q qualifying closes; the Q-th response is degraded; promotion commits at that close; the next transaction uses `1110` | FR-014–017, FR-027 |
 | TB-INT-005 | D mismatch/missing/late during qualification | Counter resets; no premature promotion | FR-015 |
 | TB-INT-006 | Transient single-replica outlier | Matching pair masks the fault; outlier is diagnostic; no isolation for M=2 | FR-005–008 |
 | TB-INT-007 | Active replica omission/timeout | A matching triplex pair establishes a result and identifies the missing replica; a missing active duplex record produces an invalid result | FR-005–008, FR-012 |
-| TB-INT-008 | All three active records differ | `response_valid=1`, `result_valid=0`, quality invalid, transaction retires | FR-009, FR-023 |
+| TB-INT-008 | All three active A/B/C records are valid for the expected sequence but pairwise differ | Completed response with `result_valid=0`, zero result data, invalid quality, and no unique outlier | FR-005, FR-009, FR-023 |
 | TB-INT-009 | Two active replicas share same wrong value | Demonstrate silent miscorrection possibility; report limitation | Limitations |
 | TB-INT-010 | Common-mode error affects all replicas | Compare to independent golden model; document voting limitation | Limitations |
 | TB-INT-011 | Standby never qualifies | Remain degraded; no promotion | FR-014–015 |
 | TB-INT-012 | Voter or Management Unit fault | Document baseline single-point-of-failure limitation; no protection claim | Limitations |
 | TB-INT-013 | Fault streak interrupted near M threshold | Verify reset and no cross-sample contamination | FR-007–008 |
 | TB-INT-014 | Late/stale response and sequence boundary | Closed response unchanged; stale record not reused; no wraparound claim | FR-025 |
-| TB-INT-015 | Recovered B/C/D operation and outlier diagnostics | Verify unanimous agreement under `1110`; verify `0110`/D, `1010`/C, and `1100`/B diagnostics; no automatic second-fault isolation or reintegration; response-quality assertion awaits approval of the open policy | FR-006, FR-017; v0.2 architecture boundary (no dedicated FR yet) |
-| TB-INT-016 | Response backpressure | Response record and diagnostics remain stable until shared `response_valid && response_ready` handshake; no new request is accepted on the retirement edge | FR-023–024 |
-| TB-INT-017 | Reset during an outstanding transaction | Synchronous reset clears pending collection or a held response; no stale response is attributed afterward | FR-001, FR-023–025 |
+| TB-INT-015 | Recovered B/C/D operation and outlier diagnostics | Under `1110`, verify `1100`/B/ID `01`, `1010`/C/ID `10`, and `0110`/D/ID `11`; no automatic second-fault isolation or reintegration and no mode/mask change; response-quality assertion remains subject to the open policy | FR-006, FR-017; v0.2 architecture boundary (no dedicated FR yet) |
+| TB-INT-016 | Response backpressure | With reset inactive, response record and diagnostics remain stable until shared `response_valid && response_ready` handshake; no new request is accepted on the retirement edge | FR-023–024 |
+| TB-INT-017 | Reset during an outstanding transaction | Synchronous reset clears pending collection or an unconsumed held response; the reset-aborted request is exempt from normal completion, and no pre-reset response reappears after release | FR-001, FR-023–025 |
 | TB-INT-018 | Shared transaction-closing edge | Confirm the voter record, mismatch/qualification look-aheads, Management Unit state change, and Response Supervisor capture all correspond to the same pre-edge transaction state | FR-008, FR-016, FR-025, FR-027 |
 | TB-INT-019 | Fault-free production-wrapper smoke test | Instantiate `avionics_fault_tolerance_top` without fault controls; verify external request/ready, response/ready, payload, sequence, and status wiring on nominal traffic | FR-001–004, FR-018, FR-023 |
 
@@ -78,12 +78,34 @@ The proposed recovered-mode quality mapping is pending architectural approval an
 
 After approval, assign or amend the appropriate SRS requirement(s), add explicit Response Supervisor unit tests and an integration quality test, and update the requirements-to-tests traceability. Until then, verify recovered outlier diagnostics and the no-second-fault boundary without imposing the proposed quality change.
 
+### 4.3 Completed Phase 4.1 directed verification campaign
+
+The following directed integration coverage has completed. It supplements the previously completed unit and integration testing; it does not establish that every SRS requirement has passed.
+
+**A. Initial-triplex isolation (TB-INT-002/003).** Persistent unique outliers in A, B, and C are exercised through the configured M-th transaction. Pre-threshold responses retain triplex-suspect state; isolation commits at the M-th close with the target-specific active/isolated masks and a degraded response. A subsequent transaction checks the surviving pair in degraded duplex for each isolation outcome.
+
+**B. Recovered-triplex diagnostics (TB-INT-015).** In active mask `1110`, B, C, and D are each tested as the unique outlier, producing diagnostic IDs `01`, `10`, and `11`, respectively. The matching pair is selected; mode and active/suspect/isolated masks remain unchanged, and no automatic second-fault isolation occurs. Valid recovered outlier responses retain the current implementation's nominal quality assertion; the separate recovered-triplex quality policy remains open and is not changed by this campaign.
+
+**C. All-different triplex records (TB-INT-008).** A, B, and C each provide a valid record for the expected sequence, with pairwise-different data. The completed response is invalid (`result_valid=0`, zero result data, invalid quality); no unique outlier is reported and no replica is isolated.
+
+**D. Initial standby shadow monitoring (TB-INT-001).** A D-only data disagreement leaves the A/B/C golden vote and nominal response unchanged; D is not reported as an active outlier. The test then supplies Q+1 clean matching D records before isolation and checks `standby_ready=0` throughout while mode and masks remain initial triplex. This is consistent with the RTL qualification enable being inactive in initial nominal mode. The existing post-isolation TB-INT-004 sequence separately verifies qualification progress only after isolation; together, these tests show qualification is gated to post-isolation operation.
+
+The integrated regression passed all three configurations below with **GHDL 4.1.0** using **VHDL-2002**:
+
+| W (response timeout) | M (mismatch persistence) | Q (standby qualification) | Result |
+|---:|---:|---:|---|
+| 2 | 2 | 3 | Pass |
+| 1 | 3 | 2 | Pass |
+| 3 | 4 | 4 | Pass |
+
+These are directed simulation results for the listed configurations only. Remaining work includes seeded/randomised campaigns, quantitative evaluation of the B0–B3 baselines and defined metrics, and software experiment infrastructure (configuration validation, campaign runner, aggregation, and retained machine-readable results). In particular, FR-021, FR-022, and NFR-006 are not completed by these simulations. No formal verification, hardware validation, or certification is claimed.
+
 ## 5. Required assertions / properties
 
 - **P-001:** If `response_valid=1` and `result_valid=1` in triplex mode, the result equals a valid matching pair for the response sequence.
 - **P-002:** If no valid matching pair exists, `result_valid=0`.
-- **P-003:** Every accepted request eventually produces exactly one response, including invalid outcomes.
-- **P-004:** Response fields remain stable while `response_valid=1` and `response_ready=0`.
+- **P-003:** Under normal operation, every accepted request eventually produces exactly one response, including invalid outcomes, independent of `result_valid`. A request aborted by synchronous reset before its response handshake is consumed is exempt; reset clears the response fields and no pre-reset response reappears after release.
+- **P-004:** While reset is inactive, response fields remain stable while `response_valid=1` and `response_ready=0`, until handshake consumption.
 - **P-005:** An isolated/quarantined replica never participates in voting.
 - **P-006:** A one-off mismatch does not isolate a replica when M>1.
 - **P-007:** Promotion cannot occur before Q consecutive post-isolation qualifying transactions.

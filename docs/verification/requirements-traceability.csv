@@ -1,14 +1,14 @@
 requirement_id,short_description,verification_ids,verification_level
-FR-001,Synchronous request acceptance and reset,TB-INT-001,integration
+FR-001,Synchronous request acceptance and reset,TB-INT-001|TB-INT-017,integration
 FR-002,Four deterministic processing replicas,TB-UNIT-001|TB-INT-001,unit+integration
 FR-003,Initial active and standby roles,TB-INT-001,integration
 FR-004,Full-record exact equality,TB-UNIT-002,unit
-FR-005,Triplex valid-pair consensus,TB-UNIT-002|TB-INT-002,unit+integration
-FR-006,Unique outlier diagnosis,TB-UNIT-003,unit
-FR-007,No isolation before M threshold,TB-UNIT-004|TB-INT-006,unit+integration
+FR-005,Triplex valid-pair consensus,TB-UNIT-002|TB-INT-001|TB-INT-002|TB-INT-008|TB-INT-015,unit+integration
+FR-006,Unique outlier diagnosis,TB-UNIT-003|TB-INT-002|TB-INT-015,unit+integration
+FR-007,No isolation before M threshold,TB-UNIT-004|TB-INT-002|TB-INT-006|TB-INT-013,unit+integration
 FR-008,Isolation after M consecutive outliers,TB-UNIT-004|TB-INT-002|TB-INT-013,unit+integration
 FR-009,No result without valid matching pair,TB-UNIT-002|TB-INT-008,unit+integration
-FR-010,Degraded mode after isolation,TB-INT-002,integration
+FR-010,Degraded mode after isolation,TB-INT-002|TB-INT-003,integration
 FR-011,Duplex agreement produces degraded result,TB-INT-003,integration
 FR-012,Suppress result on degraded disagreement/timeout,TB-INT-003,integration
 FR-013,Standby excluded from triplex vote,TB-INT-001,integration
@@ -21,9 +21,9 @@ FR-019,Fault injection outside synthesizable RTL,Static review,static
 FR-020,Independent golden model,TB-UNIT-001|TB-INT-001,unit+integration
 FR-021,Support three architecture profiles,TB-SW-001,software
 FR-022,"Record configuration, seed, tool, logs, metrics",TB-SW-002,software
-FR-023,Every accepted request completes exactly one response,TB-UNIT-006|TB-UNIT-007|TB-INT-008,unit+integration
-FR-024,Response stable under backpressure,TB-UNIT-006,unit
-FR-025,Late/stale response cannot contaminate later transaction,TB-UNIT-007|TB-INT-014,unit+integration
+FR-023,Exactly-one response with reset-abort exception,TB-UNIT-006|TB-UNIT-007|TB-INT-003|TB-INT-008|TB-INT-016|TB-INT-017,unit+integration
+FR-024,Response stable under backpressure,TB-UNIT-006|TB-INT-016,unit+integration
+FR-025,Late/stale response cannot contaminate later transaction,TB-UNIT-007|TB-INT-014|TB-INT-017,unit+integration
 FR-026,Pre-isolation shadow monitoring without qualification streak,TB-INT-001,integration
 FR-027,Q-th response degraded; next uses promoted set,TB-INT-004,integration
 NFR-001,Use standard IEEE numeric packages,Static review/compile,static+compile

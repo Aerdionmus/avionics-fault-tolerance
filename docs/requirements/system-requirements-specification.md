@@ -13,7 +13,7 @@ Define testable requirements for the simulation-only VHDL prototype described by
 
 | ID | Requirement | Priority | Verification |
 |---|---|---|---|
-| FR-001 | The system shall accept a sample request only when `sample_valid` and `sample_ready` are asserted on a rising edge and shall use active-low synchronous reset `rst_n`. | Must | TB-INT-001 |
+| FR-001 | The system shall accept a sample request only when `sample_valid` and `sample_ready` are asserted on a rising edge and shall use active-low synchronous reset `rst_n`. | Must | TB-INT-001, TB-INT-017 |
 | FR-002 | Four processing replicas shall compute the same deterministic workload from the same captured sample and configuration in fault-free operation. | Must | TB-UNIT-001 |
 | FR-003 | A, B, and C shall be the initial active set; D shall be excluded from voting as warm standby. | Must | TB-INT-001 |
 | FR-004 | Two records shall be equal only when both are valid and their sequence identifiers and data fields match exactly. | Must | TB-UNIT-002 |
@@ -35,9 +35,9 @@ Define testable requirements for the simulation-only VHDL prototype described by
 | FR-020 | A testbench-side golden model shall calculate expected outputs independently of the DUT implementation. | Must | TB-UNIT-001, TB-INT-001 |
 | FR-021 | The experiment configuration shall support static TMR, diagnosis-only TMR, and triplex-plus-warm-standby profiles. | Should | TB-SW-001 |
 | FR-022 | The experiment runner shall record configuration, random seed, simulator command/version, simulation result, and metrics for every run. | Should | TB-SW-002 |
-| FR-023 | Every accepted request shall produce exactly one response record, even when no trustworthy result exists; response completion shall not depend on `result_valid`. | Must | TB-UNIT-006, TB-INT-008 |
-| FR-024 | All response fields shall remain stable while `response_valid=1` and `response_ready=0`. | Must | TB-UNIT-006 |
-| FR-025 | A late replica response shall not alter a closed response or be attributed to a later transaction. | Must | TB-UNIT-007, TB-INT-014 |
+| FR-023 | Under normal operation, every accepted request shall produce exactly one response record, including when no trustworthy result exists; response completion is governed by `response_valid`/`response_ready` and shall not depend on `result_valid`. If synchronous active-low reset is sampled before the response handshake is consumed, reset may abort the pending transaction or clear the unconsumed response, and that reset-aborted request is exempt from the normal response-completion obligation. Reset shall clear `response_valid` to `'0'`, `response_sequence_id` to `x"0000"`, `result_valid` to `'0'`, `result_data` to `x"0000"`, `result_quality` to `RESULT_QUALITY_NOMINAL`, `diagnostic_event` to `'0'`, `outlier_id_valid_out` to `'0'`, and `outlier_id_out` to `"00"`; no pre-reset response may reappear after reset release. | Must | TB-UNIT-006, TB-UNIT-007, TB-INT-003, TB-INT-008, TB-INT-016, TB-INT-017 |
+| FR-024 | While synchronous reset is inactive, all response fields shall remain stable while `response_valid=1` and `response_ready=0`, until the response handshake is consumed. Synchronous reset may clear an unconsumed response as specified by FR-023. | Must | TB-UNIT-006, TB-INT-016 |
+| FR-025 | A late replica response shall not alter a closed response or be attributed to a later transaction. | Must | TB-UNIT-007, TB-INT-014, TB-INT-017 |
 | FR-026 | Before isolation, D shall be shadow-monitored without accumulating a promotion qualification streak. | Must | TB-INT-001 |
 | FR-027 | The Q-th qualifying transaction shall be returned as degraded; the promoted active set shall apply to the next accepted transaction. | Must | TB-INT-004 |
 
@@ -75,7 +75,7 @@ The initial protection claim is limited to one inconsistent active replica when 
 The simulation prototype is acceptable only when:
 
 1. All mandatory functional requirements have passing linked tests or approved static-review evidence.
-2. Every accepted request produces exactly one response, including no-consensus and unavailable outcomes.
+2. Under normal operation, every accepted request produces exactly one response, including no-consensus and unavailable outcomes; this obligation is independent of `result_valid`. A request aborted by synchronous reset before its response handshake is consumed is exempt. Reset clears `response_valid` and response fields to their specified reset values, and no pre-reset response reappears after reset release.
 3. No invalid consensus outcome produces `result_valid=1`.
 4. Single-replica transient faults are masked under the declared assumptions.
 5. A persistent unique outlier is isolated exactly at the M-th consecutive unique-outlier transaction.
@@ -84,7 +84,7 @@ The simulation prototype is acceptable only when:
 8. A failed qualification transaction resets the streak.
 9. The Q-th qualification response is degraded; the next transaction uses the promoted active set.
 10. After promotion, exactly three replicas participate in voting and the former replica remains quarantined.
-11. Response fields remain stable under backpressure; late results cannot contaminate later transactions.
+11. Response fields remain stable under backpressure; late results cannot contaminate later transactions; synchronous reset clears an unconsumed response and prevents it from reappearing after reset release.
 12. Results are reproducible from a clean checkout with recorded tool versions, commands, configurations, and seeds.
 13. Limitations and unprotected components are clearly documented.
 
@@ -104,4 +104,4 @@ Recovered-triplex response quality remains an **open architectural decision**, n
 | Unique outlier with a valid matching pair | `DEGRADED` |
 | No consensus | `INVALID` |
 
-No existing FR text or FR-to-test mapping is changed by this proposal. Before adopting it, approve the policy, decide whether to add or amend a requirement, and update the requirements-to-tests traceability and Response Supervisor unit/integration verification accordingly. In particular, FR-008's scope (“triplex transactions”) must be explicitly resolved against the no-second-fault-isolation boundary; this note does not reinterpret or amend FR-008.
+The recovered-quality proposal below does not change existing FR text or FR-to-test mappings. Before adopting it, approve the policy, decide whether to add or amend a requirement, and update the requirements-to-tests traceability and Response Supervisor unit/integration verification accordingly. In particular, FR-008's scope (“triplex transactions”) must be explicitly resolved against the no-second-fault-isolation boundary; this note does not reinterpret or amend FR-008.
