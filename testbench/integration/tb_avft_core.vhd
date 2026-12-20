@@ -720,6 +720,159 @@ architecture test of tb_avft_core is
             severity error;
         response_ready_signal <= '0';
     end procedure consume_response;
+
+    procedure submit_initial_triplex_b_c_profile_and_wait(
+        scenario_name : in string;
+        sample_value : in std_logic_vector(15 downto 0);
+        sequence_value : in std_logic_vector(15 downto 0);
+        outlier_replica_id : in std_logic_vector(1 downto 0);
+        signal sample_data_signal : inout std_logic_vector(15 downto 0);
+        signal sample_sequence_id_signal : inout std_logic_vector(15 downto 0);
+        signal sample_valid_signal : inout std_logic;
+        signal fault_enable_b_signal : inout std_logic;
+        signal fault_type_b_signal : inout std_logic_vector(1 downto 0);
+        signal data_xor_mask_b_signal : inout std_logic_vector(15 downto 0);
+        signal sequence_xor_mask_b_signal : inout std_logic_vector(15 downto 0);
+        signal delay_cycles_b_signal : inout natural range 0 to 255;
+        signal fault_enable_c_signal : inout std_logic;
+        signal fault_type_c_signal : inout std_logic_vector(1 downto 0);
+        signal data_xor_mask_c_signal : inout std_logic_vector(15 downto 0);
+        signal sequence_xor_mask_c_signal : inout std_logic_vector(15 downto 0);
+        signal delay_cycles_c_signal : inout natural range 0 to 255
+    ) is
+        variable expected_data : std_logic_vector(15 downto 0);
+        variable response_seen : boolean;
+    begin
+        wait until falling_edge(clk);
+        assert sample_valid_signal = '0' and sample_ready = '1' and
+               response_valid = '0' and response_ready = '0'
+            report scenario_name & ": core was not ready for a new request"
+            severity error;
+
+        fault_enable_b_signal <= '0';
+        fault_type_b_signal <= "00";
+        data_xor_mask_b_signal <= x"0000";
+        sequence_xor_mask_b_signal <= x"0000";
+        delay_cycles_b_signal <= 0;
+        fault_enable_c_signal <= '0';
+        fault_type_c_signal <= "00";
+        data_xor_mask_c_signal <= x"0000";
+        sequence_xor_mask_c_signal <= x"0000";
+        delay_cycles_c_signal <= 0;
+
+        if outlier_replica_id = REPLICA_B_ID then
+            fault_enable_b_signal <= '1';
+            fault_type_b_signal <= "01";
+            data_xor_mask_b_signal <= x"0001";
+        elsif outlier_replica_id = REPLICA_C_ID then
+            fault_enable_c_signal <= '1';
+            fault_type_c_signal <= "01";
+            data_xor_mask_c_signal <= x"0001";
+        elsif outlier_replica_id /= "00" then
+            assert false
+                report scenario_name & ": unsupported outlier replica ID"
+                severity failure;
+        end if;
+
+        sample_data_signal <= sample_value;
+        sample_sequence_id_signal <= sequence_value;
+        sample_valid_signal <= '1';
+        wait for 1 ns;
+        assert request_accept = '1' and
+               fault_enable_a = '0' and fault_type_a = "00" and
+               data_xor_mask_a = x"0000" and sequence_xor_mask_a = x"0000" and
+               delay_cycles_a = 0 and
+               fault_enable_d = '0' and fault_type_d = "00" and
+               data_xor_mask_d = x"0000" and sequence_xor_mask_d = x"0000" and
+               delay_cycles_d = 0
+            report scenario_name & ": A or D was not configured normally"
+            severity error;
+
+        if outlier_replica_id = REPLICA_B_ID then
+            assert fault_enable_b_signal = '1' and fault_type_b_signal = "01" and
+                   data_xor_mask_b_signal = x"0001" and sequence_xor_mask_b_signal = x"0000" and
+                   delay_cycles_b_signal = 0 and
+                   fault_enable_c_signal = '0' and fault_type_c_signal = "00" and
+                   data_xor_mask_c_signal = x"0000" and sequence_xor_mask_c_signal = x"0000" and
+                   delay_cycles_c_signal = 0
+                report scenario_name & ": B-only corruption profile was not configured"
+                severity error;
+        elsif outlier_replica_id = REPLICA_C_ID then
+            assert fault_enable_b_signal = '0' and fault_type_b_signal = "00" and
+                   data_xor_mask_b_signal = x"0000" and sequence_xor_mask_b_signal = x"0000" and
+                   delay_cycles_b_signal = 0 and
+                   fault_enable_c_signal = '1' and fault_type_c_signal = "01" and
+                   data_xor_mask_c_signal = x"0001" and sequence_xor_mask_c_signal = x"0000" and
+                   delay_cycles_c_signal = 0
+                report scenario_name & ": C-only corruption profile was not configured"
+                severity error;
+        else
+            assert fault_enable_b_signal = '0' and fault_type_b_signal = "00" and
+                   data_xor_mask_b_signal = x"0000" and sequence_xor_mask_b_signal = x"0000" and
+                   delay_cycles_b_signal = 0 and
+                   fault_enable_c_signal = '0' and fault_type_c_signal = "00" and
+                   data_xor_mask_c_signal = x"0000" and sequence_xor_mask_c_signal = x"0000" and
+                   delay_cycles_c_signal = 0
+                report scenario_name & ": B/C normal profiles were not configured"
+                severity error;
+        end if;
+
+        wait until rising_edge(clk);
+        wait for 1 ns;
+        assert captured_sample_data = sample_value and
+               captured_sequence_id = sequence_value and
+               sample_ready = '0'
+            report scenario_name & ": request was not accepted"
+            severity error;
+        sample_valid_signal <= '0';
+
+        expected_data := golden_result(sample_value, CAL_OFFSET);
+        assert adapter_a_valid = '1' and
+               adapter_b_valid = '1' and
+               adapter_c_valid = '1' and
+               adapter_d_valid = '1' and
+               adapter_a_sequence_id = sequence_value and
+               adapter_b_sequence_id = sequence_value and
+               adapter_c_sequence_id = sequence_value and
+               adapter_d_sequence_id = sequence_value
+            report scenario_name & ": A/B/C records were not valid for the request before close"
+            severity error;
+        assert adapter_a_data = expected_data and
+               adapter_d_data = expected_data
+            report scenario_name & ": normal A or standby D did not provide the golden result"
+            severity error;
+
+        if outlier_replica_id = REPLICA_B_ID then
+            assert adapter_b_data = (expected_data xor x"0001") and
+                   adapter_c_data = expected_data
+                report scenario_name & ": B was not the unique outlier before close"
+                severity error;
+        elsif outlier_replica_id = REPLICA_C_ID then
+            assert adapter_b_data = expected_data and
+                   adapter_c_data = (expected_data xor x"0001")
+                report scenario_name & ": C was not the unique outlier before close"
+                severity error;
+        else
+            assert adapter_b_data = expected_data and
+                   adapter_c_data = expected_data
+                report scenario_name & ": surviving initial-triplex records did not agree"
+                severity error;
+        end if;
+
+        response_seen := false;
+        for response_wait_cycle in 1 to LANE_RESPONSE_TIMEOUT_CYCLES + 2 loop
+            wait until rising_edge(clk);
+            wait for 1 ns;
+            if response_valid = '1' then
+                response_seen := true;
+                exit;
+            end if;
+        end loop;
+        assert response_seen
+            report scenario_name & ": timed out waiting for response_valid"
+            severity error;
+    end procedure submit_initial_triplex_b_c_profile_and_wait;
+
 begin
     request_accept <= sample_valid and sample_ready;
 
@@ -1107,6 +1260,156 @@ begin
                isolated_replica_mask = "0000"
             report "initial-triplex record tests did not begin from a clean state"
             severity error;
+
+        -- Phase 4.1: all three active triplex records are valid but differ.
+        wait until falling_edge(clk);
+        assert system_mode = MODE_TRIPLEX_NOMINAL and
+               active_replica_mask = "0111" and
+               suspect_replica_mask = "0000" and
+               isolated_replica_mask = "0000" and
+               response_valid = '0' and
+               response_ready = '0' and
+               sample_valid = '0' and
+               sample_ready = '1'
+            report "all-different test did not begin from a clean triplex state"
+            severity error;
+        fault_enable_a <= '1';
+        fault_type_a <= "01";
+        data_xor_mask_a <= x"0001";
+        sequence_xor_mask_a <= x"0000";
+        delay_cycles_a <= 0;
+        fault_enable_b <= '1';
+        fault_type_b <= "01";
+        data_xor_mask_b <= x"0002";
+        sequence_xor_mask_b <= x"0000";
+        delay_cycles_b <= 0;
+        fault_enable_c <= '1';
+        fault_type_c <= "01";
+        data_xor_mask_c <= x"0004";
+        sequence_xor_mask_c <= x"0000";
+        delay_cycles_c <= 0;
+        fault_enable_d <= '0';
+        fault_type_d <= "00";
+        data_xor_mask_d <= x"0000";
+        sequence_xor_mask_d <= x"0000";
+        delay_cycles_d <= 0;
+        sample_data <= x"2468";
+        sample_sequence_id <= x"4C01";
+        sample_valid <= '1';
+        wait for 1 ns;
+        assert sample_valid = '1' and sample_ready = '1' and
+               response_ready = '0' and
+               request_accept = '1' and
+               fault_enable_a = '1' and fault_type_a = "01" and
+               data_xor_mask_a = x"0001" and sequence_xor_mask_a = x"0000" and
+               delay_cycles_a = 0 and
+               fault_enable_b = '1' and fault_type_b = "01" and
+               data_xor_mask_b = x"0002" and sequence_xor_mask_b = x"0000" and
+               delay_cycles_b = 0 and
+               fault_enable_c = '1' and fault_type_c = "01" and
+               data_xor_mask_c = x"0004" and sequence_xor_mask_c = x"0000" and
+               delay_cycles_c = 0 and
+               fault_enable_d = '0' and fault_type_d = "00" and
+               data_xor_mask_d = x"0000" and sequence_xor_mask_d = x"0000" and
+               delay_cycles_d = 0
+            report "all-different fault profiles were not configured before acceptance"
+            severity error;
+
+        wait until rising_edge(clk);
+        wait for 1 ns;
+        assert captured_sample_data = x"2468" and
+               captured_sequence_id = x"4C01" and
+               sample_ready = '0'
+            report "all-different request was not accepted"
+            severity error;
+        sample_valid <= '0';
+        assert response_valid = '0' and
+               adapter_a_valid = '1' and
+               adapter_b_valid = '1' and
+               adapter_c_valid = '1' and
+               adapter_a_sequence_id = x"4C01" and
+               adapter_b_sequence_id = x"4C01" and
+               adapter_c_sequence_id = x"4C01"
+            report "all-different records were not valid for the current request before close"
+            severity error;
+        assert adapter_a_data = (golden_result(x"2468", CAL_OFFSET) xor x"0001") and
+               adapter_b_data = (golden_result(x"2468", CAL_OFFSET) xor x"0002") and
+               adapter_c_data = (golden_result(x"2468", CAL_OFFSET) xor x"0004") and
+               adapter_a_data /= adapter_b_data and
+               adapter_a_data /= adapter_c_data and
+               adapter_b_data /= adapter_c_data
+            report "A/B/C adapter records were not pairwise different as configured"
+            severity error;
+        assert adapter_d_valid = '1' and
+               adapter_d_sequence_id = x"4C01" and
+               adapter_d_data = golden_result(x"2468", CAL_OFFSET)
+            report "normal D record was not available alongside initial triplex inputs"
+            severity error;
+
+        response_seen := false;
+        for response_wait_cycle in 1 to LANE_RESPONSE_TIMEOUT_CYCLES + 2 loop
+            wait until rising_edge(clk);
+            wait for 1 ns;
+            if response_valid = '1' then
+                response_seen := true;
+                exit;
+            end if;
+        end loop;
+        assert response_seen
+            report "timed out waiting for the all-different triplex response"
+            severity error;
+
+        -- No pair is selected, so the Response Supervisor marks this invalid
+        -- completed response as a diagnostic event without a unique outlier.
+        check_invalid_response(
+            "initial triplex all-different records",
+            x"4C01",
+            '1',
+            MODE_TRIPLEX_NOMINAL,
+            "0111",
+            "0000",
+            "0000"
+        );
+        assert outlier_id_out = "00"
+            report "all-different response reported a non-default outlier ID"
+            severity error;
+        consume_response(response_ready);
+
+        wait until falling_edge(clk);
+        fault_enable_a <= '0';
+        fault_type_a <= "00";
+        data_xor_mask_a <= x"0000";
+        sequence_xor_mask_a <= x"0000";
+        delay_cycles_a <= 0;
+        fault_enable_b <= '0';
+        fault_type_b <= "00";
+        data_xor_mask_b <= x"0000";
+        sequence_xor_mask_b <= x"0000";
+        delay_cycles_b <= 0;
+        fault_enable_c <= '0';
+        fault_type_c <= "00";
+        data_xor_mask_c <= x"0000";
+        sequence_xor_mask_c <= x"0000";
+        delay_cycles_c <= 0;
+        wait for 1 ns;
+        assert fault_enable_a = '0' and fault_type_a = "00" and
+               data_xor_mask_a = x"0000" and sequence_xor_mask_a = x"0000" and
+               delay_cycles_a = 0 and
+               fault_enable_b = '0' and fault_type_b = "00" and
+               data_xor_mask_b = x"0000" and sequence_xor_mask_b = x"0000" and
+               delay_cycles_b = 0 and
+               fault_enable_c = '0' and fault_type_c = "00" and
+               data_xor_mask_c = x"0000" and sequence_xor_mask_c = x"0000" and
+               delay_cycles_c = 0 and
+               response_valid = '0' and
+               sample_ready = '1' and
+               system_mode = MODE_TRIPLEX_NOMINAL and
+               active_replica_mask = "0111" and
+               suspect_replica_mask = "0000" and
+               isolated_replica_mask = "0000"
+            report "all-different fault was not cleared before the next scenario"
+            severity error;
+
         assert LANE_RESPONSE_TIMEOUT_CYCLES <= 255
             report "late-record test requires LANE_RESPONSE_TIMEOUT_CYCLES <= 255"
             severity failure;
@@ -1495,6 +1798,216 @@ begin
             "0000"
         );
         consume_response(response_ready);
+
+        -- Phase 4.1 gap D: initial triplex ignores D's disagreement.
+        persistent_sequence_id := to_unsigned(16#6D00#, 16);
+        wait until falling_edge(clk);
+        assert system_mode = MODE_TRIPLEX_NOMINAL and
+               active_replica_mask = "0111" and
+               suspect_replica_mask = "0000" and
+               isolated_replica_mask = "0000" and
+               response_valid = '0' and response_ready = '0' and
+               sample_valid = '0' and sample_ready = '1' and
+               standby_ready = '0'
+            report "initial D-shadow test did not begin from clean nominal triplex"
+            severity error;
+        fault_enable_a <= '0';
+        fault_type_a <= "00";
+        data_xor_mask_a <= x"0000";
+        sequence_xor_mask_a <= x"0000";
+        delay_cycles_a <= 0;
+        fault_enable_b <= '0';
+        fault_type_b <= "00";
+        data_xor_mask_b <= x"0000";
+        sequence_xor_mask_b <= x"0000";
+        delay_cycles_b <= 0;
+        fault_enable_c <= '0';
+        fault_type_c <= "00";
+        data_xor_mask_c <= x"0000";
+        sequence_xor_mask_c <= x"0000";
+        delay_cycles_c <= 0;
+        fault_enable_d <= '1';
+        fault_type_d <= "01";
+        data_xor_mask_d <= x"0001";
+        sequence_xor_mask_d <= x"0000";
+        delay_cycles_d <= 0;
+        sample_data <= x"D100";
+        persistent_sequence_id :=
+            persistent_sequence_id + to_unsigned(1, persistent_sequence_id'length);
+        sample_sequence_id <= std_logic_vector(persistent_sequence_id);
+        sample_valid <= '1';
+        wait for 1 ns;
+        assert sample_valid = '1' and sample_ready = '1' and
+               request_accept = '1' and
+               fault_enable_a = '0' and fault_type_a = "00" and
+               data_xor_mask_a = x"0000" and sequence_xor_mask_a = x"0000" and
+               delay_cycles_a = 0 and
+               fault_enable_b = '0' and fault_type_b = "00" and
+               data_xor_mask_b = x"0000" and sequence_xor_mask_b = x"0000" and
+               delay_cycles_b = 0 and
+               fault_enable_c = '0' and fault_type_c = "00" and
+               data_xor_mask_c = x"0000" and sequence_xor_mask_c = x"0000" and
+               delay_cycles_c = 0 and
+               fault_enable_d = '1' and fault_type_d = "01" and
+               data_xor_mask_d = x"0001" and sequence_xor_mask_d = x"0000" and
+               delay_cycles_d = 0
+            report "D-only data-corruption profile was not set before acceptance"
+            severity error;
+
+        wait until rising_edge(clk);
+        wait for 1 ns;
+        assert captured_sample_data = x"D100" and
+               captured_sequence_id = std_logic_vector(persistent_sequence_id) and
+               sample_ready = '0'
+            report "initial D-shadow request was not accepted"
+            severity error;
+        sample_valid <= '0';
+        expected_data := golden_result(x"D100", CAL_OFFSET);
+        assert adapter_a_valid = '1' and
+               adapter_b_valid = '1' and
+               adapter_c_valid = '1' and
+               adapter_d_valid = '1' and
+               adapter_a_sequence_id = std_logic_vector(persistent_sequence_id) and
+               adapter_b_sequence_id = std_logic_vector(persistent_sequence_id) and
+               adapter_c_sequence_id = std_logic_vector(persistent_sequence_id) and
+               adapter_d_sequence_id = std_logic_vector(persistent_sequence_id)
+            report "A/B/C/D records were not valid for the D-shadow request before close"
+            severity error;
+        assert adapter_a_data = expected_data and
+               adapter_b_data = expected_data and
+               adapter_c_data = expected_data and
+               adapter_a_data = adapter_b_data and
+               adapter_a_data = adapter_c_data and
+               adapter_d_data = (expected_data xor x"0001") and
+               adapter_d_data /= expected_data
+            report "D disagreement did not leave the A/B/C golden triplex intact"
+            severity error;
+
+        response_seen := false;
+        for response_wait_cycle in 1 to LANE_RESPONSE_TIMEOUT_CYCLES + 2 loop
+            wait until rising_edge(clk);
+            wait for 1 ns;
+            if response_valid = '1' then
+                response_seen := true;
+                exit;
+            end if;
+        end loop;
+        assert response_seen
+            report "timed out waiting for the initial D-shadow response"
+            severity error;
+        check_response(
+            "initial triplex with disagreeing D",
+            std_logic_vector(persistent_sequence_id),
+            expected_data,
+            RESULT_QUALITY_NOMINAL,
+            '0',
+            '0',
+            "00",
+            MODE_TRIPLEX_NOMINAL,
+            "0111",
+            "0000",
+            "0000"
+        );
+        assert outlier_id_out = "00"
+            report "inactive D was incorrectly reported as a unique active outlier"
+            severity error;
+        consume_response(response_ready);
+
+        wait until falling_edge(clk);
+        fault_enable_a <= '0';
+        fault_type_a <= "00";
+        data_xor_mask_a <= x"0000";
+        sequence_xor_mask_a <= x"0000";
+        delay_cycles_a <= 0;
+        fault_enable_b <= '0';
+        fault_type_b <= "00";
+        data_xor_mask_b <= x"0000";
+        sequence_xor_mask_b <= x"0000";
+        delay_cycles_b <= 0;
+        fault_enable_c <= '0';
+        fault_type_c <= "00";
+        data_xor_mask_c <= x"0000";
+        sequence_xor_mask_c <= x"0000";
+        delay_cycles_c <= 0;
+        fault_enable_d <= '0';
+        fault_type_d <= "00";
+        data_xor_mask_d <= x"0000";
+        sequence_xor_mask_d <= x"0000";
+        delay_cycles_d <= 0;
+        wait for 1 ns;
+        assert fault_enable_d = '0' and fault_type_d = "00" and
+               data_xor_mask_d = x"0000" and sequence_xor_mask_d = x"0000" and
+               delay_cycles_d = 0 and
+               response_valid = '0' and sample_valid = '0' and sample_ready = '1' and
+               system_mode = MODE_TRIPLEX_NOMINAL and
+               active_replica_mask = "0111" and
+               suspect_replica_mask = "0000" and
+               isolated_replica_mask = "0000"
+            report "D corruption controls were not restored after shadow test"
+            severity error;
+
+        -- More than Q matching D observations must not qualify D before isolation.
+        for shadow_sample_index in 1 to STANDBY_QUALIFY_SAMPLES + 1 loop
+            persistent_sequence_id :=
+                persistent_sequence_id + to_unsigned(1, persistent_sequence_id'length);
+            submit_initial_profile_and_wait(
+                "pre-isolation matching D shadow sample",
+                x"D200",
+                std_logic_vector(persistent_sequence_id),
+                '0',
+                "00",
+                x"0000",
+                x"0000",
+                0,
+                false,
+                sample_data,
+                sample_sequence_id,
+                sample_valid,
+                fault_enable_a,
+                fault_type_a,
+                data_xor_mask_a,
+                sequence_xor_mask_a,
+                delay_cycles_a
+            );
+            expected_data := golden_result(x"D200", CAL_OFFSET);
+            check_response(
+                "pre-isolation matching D shadow sample",
+                std_logic_vector(persistent_sequence_id),
+                expected_data,
+                RESULT_QUALITY_NOMINAL,
+                '0',
+                '0',
+                "00",
+                MODE_TRIPLEX_NOMINAL,
+                "0111",
+                "0000",
+                "0000"
+            );
+            assert adapter_a_valid = '1' and
+                   adapter_b_valid = '1' and
+                   adapter_c_valid = '1' and
+                   adapter_d_valid = '1' and
+                   adapter_a_sequence_id = std_logic_vector(persistent_sequence_id) and
+                   adapter_b_sequence_id = std_logic_vector(persistent_sequence_id) and
+                   adapter_c_sequence_id = std_logic_vector(persistent_sequence_id) and
+                   adapter_d_sequence_id = std_logic_vector(persistent_sequence_id) and
+                   adapter_a_data = expected_data and
+                   adapter_b_data = expected_data and
+                   adapter_c_data = expected_data and
+                   adapter_d_data = expected_data and
+                   standby_ready = '0'
+                report "pre-isolation matching D records or standby state were incorrect"
+                severity error;
+            consume_response(response_ready);
+        end loop;
+        assert system_mode = MODE_TRIPLEX_NOMINAL and
+               active_replica_mask = "0111" and
+               suspect_replica_mask = "0000" and
+               isolated_replica_mask = "0000" and
+               standby_ready = '0' and response_valid = '0' and
+               sample_valid = '0' and sample_ready = '1'
+            report "pre-isolation D observations changed the initial triplex state"
+            severity error;
 
         -- Phase E: consecutive A outliers through the configured M-th isolation close.
         assert system_mode = MODE_TRIPLEX_NOMINAL
@@ -2171,6 +2684,329 @@ begin
             consume_response(response_ready);
         end loop;
 
+        -- Phase 4.1: C is the recovered-triplex outlier; B and D agree.
+        wait until falling_edge(clk);
+        fault_enable_a <= '0';
+        fault_type_a <= "00";
+        data_xor_mask_a <= x"0000";
+        sequence_xor_mask_a <= x"0000";
+        delay_cycles_a <= 0;
+        fault_enable_b <= '0';
+        fault_type_b <= "00";
+        data_xor_mask_b <= x"0000";
+        sequence_xor_mask_b <= x"0000";
+        delay_cycles_b <= 0;
+        fault_enable_c <= '0';
+        fault_type_c <= "00";
+        data_xor_mask_c <= x"0000";
+        sequence_xor_mask_c <= x"0000";
+        delay_cycles_c <= 0;
+        fault_enable_d <= '0';
+        fault_type_d <= "00";
+        data_xor_mask_d <= x"0000";
+        sequence_xor_mask_d <= x"0000";
+        delay_cycles_d <= 0;
+        wait for 1 ns;
+        assert system_mode = MODE_TRIPLEX_RECOVERED and
+               active_replica_mask = "1110" and
+               suspect_replica_mask = "0000" and
+               isolated_replica_mask = "0001" and
+               response_valid = '0' and
+               response_ready = '0' and
+               sample_ready = '1' and
+               fault_enable_a = '0' and fault_type_a = "00" and
+               fault_enable_b = '0' and fault_type_b = "00" and
+               fault_enable_c = '0' and fault_type_c = "00" and
+               fault_enable_d = '0' and fault_type_d = "00"
+            report "recovered C-outlier test did not begin from an idle recovered state"
+            severity error;
+        persistent_sequence_id :=
+            persistent_sequence_id + to_unsigned(1, persistent_sequence_id'length);
+        wait until falling_edge(clk);
+        assert system_mode = MODE_TRIPLEX_RECOVERED and
+               active_replica_mask = "1110" and
+               suspect_replica_mask = "0000" and
+               isolated_replica_mask = "0001" and
+               response_valid = '0' and response_ready = '0' and
+               sample_ready = '1'
+            report "recovered C-outlier request could not be submitted"
+            severity error;
+        fault_enable_a <= '0';
+        fault_type_a <= "00";
+        data_xor_mask_a <= x"0000";
+        sequence_xor_mask_a <= x"0000";
+        delay_cycles_a <= 0;
+        fault_enable_b <= '0';
+        fault_type_b <= "00";
+        data_xor_mask_b <= x"0000";
+        sequence_xor_mask_b <= x"0000";
+        delay_cycles_b <= 0;
+        fault_enable_c <= '1';
+        fault_type_c <= "01";
+        data_xor_mask_c <= x"0001";
+        sequence_xor_mask_c <= x"0000";
+        delay_cycles_c <= 0;
+        fault_enable_d <= '0';
+        fault_type_d <= "00";
+        data_xor_mask_d <= x"0000";
+        sequence_xor_mask_d <= x"0000";
+        delay_cycles_d <= 0;
+        sample_data <= x"C100";
+        sample_sequence_id <= std_logic_vector(persistent_sequence_id);
+        sample_valid <= '1';
+        wait for 1 ns;
+        assert sample_valid = '1' and sample_ready = '1' and
+               request_accept = '1' and response_ready = '0' and
+               fault_enable_b = '0' and fault_type_b = "00" and
+               data_xor_mask_b = x"0000" and sequence_xor_mask_b = x"0000" and
+               delay_cycles_b = 0 and
+               fault_enable_c = '1' and fault_type_c = "01" and
+               data_xor_mask_c = x"0001" and sequence_xor_mask_c = x"0000" and
+               delay_cycles_c = 0 and
+               fault_enable_d = '0' and fault_type_d = "00" and
+               data_xor_mask_d = x"0000" and sequence_xor_mask_d = x"0000" and
+               delay_cycles_d = 0
+            report "recovered C-outlier profile was not configured before acceptance"
+            severity error;
+
+        wait until rising_edge(clk);
+        wait for 1 ns;
+        assert captured_sample_data = x"C100" and
+               captured_sequence_id = std_logic_vector(persistent_sequence_id) and
+               sample_ready = '0'
+            report "recovered C-outlier request was not accepted"
+            severity error;
+        sample_valid <= '0';
+        assert response_valid = '0' and
+               adapter_b_valid = '1' and
+               adapter_c_valid = '1' and
+               adapter_d_valid = '1' and
+               adapter_b_sequence_id = std_logic_vector(persistent_sequence_id) and
+               adapter_c_sequence_id = std_logic_vector(persistent_sequence_id) and
+               adapter_d_sequence_id = std_logic_vector(persistent_sequence_id)
+            report "recovered C-outlier records were not valid for the current request before close"
+            severity error;
+        assert adapter_b_data = golden_result(x"C100", CAL_OFFSET) and
+               adapter_d_data = golden_result(x"C100", CAL_OFFSET) and
+               adapter_c_data = (golden_result(x"C100", CAL_OFFSET) xor x"0001") and
+               adapter_b_data = adapter_d_data and
+               adapter_c_data /= adapter_b_data
+            report "recovered C-outlier case did not provide the matching B/D pair"
+            severity error;
+
+        response_seen := false;
+        for response_wait_cycle in 1 to LANE_RESPONSE_TIMEOUT_CYCLES + 2 loop
+            wait until rising_edge(clk);
+            wait for 1 ns;
+            if response_valid = '1' then
+                response_seen := true;
+                exit;
+            end if;
+        end loop;
+        assert response_seen
+            report "timed out waiting for the recovered C-outlier response"
+            severity error;
+        check_response(
+            "recovered-triplex C outlier",
+            std_logic_vector(persistent_sequence_id),
+            golden_result(x"C100", CAL_OFFSET),
+            RESULT_QUALITY_NOMINAL,
+            '1',
+            '1',
+            REPLICA_C_ID,
+            MODE_TRIPLEX_RECOVERED,
+            "1110",
+            "0000",
+            "0001"
+        );
+        consume_response(response_ready);
+
+        wait until falling_edge(clk);
+        fault_enable_a <= '0';
+        fault_type_a <= "00";
+        data_xor_mask_a <= x"0000";
+        sequence_xor_mask_a <= x"0000";
+        delay_cycles_a <= 0;
+        fault_enable_b <= '0';
+        fault_type_b <= "00";
+        data_xor_mask_b <= x"0000";
+        sequence_xor_mask_b <= x"0000";
+        delay_cycles_b <= 0;
+        fault_enable_c <= '0';
+        fault_type_c <= "00";
+        data_xor_mask_c <= x"0000";
+        sequence_xor_mask_c <= x"0000";
+        delay_cycles_c <= 0;
+        fault_enable_d <= '0';
+        fault_type_d <= "00";
+        data_xor_mask_d <= x"0000";
+        sequence_xor_mask_d <= x"0000";
+        delay_cycles_d <= 0;
+        wait for 1 ns;
+        assert fault_enable_a = '0' and fault_type_a = "00" and
+               data_xor_mask_a = x"0000" and sequence_xor_mask_a = x"0000" and
+               delay_cycles_a = 0 and
+               fault_enable_b = '0' and fault_type_b = "00" and
+               data_xor_mask_b = x"0000" and sequence_xor_mask_b = x"0000" and
+               delay_cycles_b = 0 and
+               fault_enable_c = '0' and fault_type_c = "00" and
+               data_xor_mask_c = x"0000" and sequence_xor_mask_c = x"0000" and
+               delay_cycles_c = 0 and
+               fault_enable_d = '0' and fault_type_d = "00" and
+               data_xor_mask_d = x"0000" and sequence_xor_mask_d = x"0000" and
+               delay_cycles_d = 0 and
+               system_mode = MODE_TRIPLEX_RECOVERED and
+               active_replica_mask = "1110" and
+               suspect_replica_mask = "0000" and
+               isolated_replica_mask = "0001" and
+               response_valid = '0' and sample_ready = '1'
+            report "C-outlier controls or recovered state were not restored"
+            severity error;
+
+        -- D is the recovered-triplex outlier; B and C agree.
+        persistent_sequence_id :=
+            persistent_sequence_id + to_unsigned(1, persistent_sequence_id'length);
+        wait until falling_edge(clk);
+        assert system_mode = MODE_TRIPLEX_RECOVERED and
+               active_replica_mask = "1110" and
+               suspect_replica_mask = "0000" and
+               isolated_replica_mask = "0001" and
+               response_valid = '0' and response_ready = '0' and
+               sample_ready = '1'
+            report "recovered D-outlier test did not begin from an idle recovered state"
+            severity error;
+        fault_enable_a <= '0';
+        fault_type_a <= "00";
+        data_xor_mask_a <= x"0000";
+        sequence_xor_mask_a <= x"0000";
+        delay_cycles_a <= 0;
+        fault_enable_b <= '0';
+        fault_type_b <= "00";
+        data_xor_mask_b <= x"0000";
+        sequence_xor_mask_b <= x"0000";
+        delay_cycles_b <= 0;
+        fault_enable_c <= '0';
+        fault_type_c <= "00";
+        data_xor_mask_c <= x"0000";
+        sequence_xor_mask_c <= x"0000";
+        delay_cycles_c <= 0;
+        fault_enable_d <= '1';
+        fault_type_d <= "01";
+        data_xor_mask_d <= x"0001";
+        sequence_xor_mask_d <= x"0000";
+        delay_cycles_d <= 0;
+        sample_data <= x"C200";
+        sample_sequence_id <= std_logic_vector(persistent_sequence_id);
+        sample_valid <= '1';
+        wait for 1 ns;
+        assert sample_valid = '1' and sample_ready = '1' and
+               request_accept = '1' and response_ready = '0' and
+               fault_enable_b = '0' and fault_type_b = "00" and
+               data_xor_mask_b = x"0000" and sequence_xor_mask_b = x"0000" and
+               delay_cycles_b = 0 and
+               fault_enable_c = '0' and fault_type_c = "00" and
+               data_xor_mask_c = x"0000" and sequence_xor_mask_c = x"0000" and
+               delay_cycles_c = 0 and
+               fault_enable_d = '1' and fault_type_d = "01" and
+               data_xor_mask_d = x"0001" and sequence_xor_mask_d = x"0000" and
+               delay_cycles_d = 0
+            report "recovered D-outlier profile was not configured before acceptance"
+            severity error;
+
+        wait until rising_edge(clk);
+        wait for 1 ns;
+        assert captured_sample_data = x"C200" and
+               captured_sequence_id = std_logic_vector(persistent_sequence_id) and
+               sample_ready = '0'
+            report "recovered D-outlier request was not accepted"
+            severity error;
+        sample_valid <= '0';
+        assert response_valid = '0' and
+               adapter_b_valid = '1' and
+               adapter_c_valid = '1' and
+               adapter_d_valid = '1' and
+               adapter_b_sequence_id = std_logic_vector(persistent_sequence_id) and
+               adapter_c_sequence_id = std_logic_vector(persistent_sequence_id) and
+               adapter_d_sequence_id = std_logic_vector(persistent_sequence_id)
+            report "recovered D-outlier records were not valid for the current request before close"
+            severity error;
+        assert adapter_b_data = golden_result(x"C200", CAL_OFFSET) and
+               adapter_c_data = golden_result(x"C200", CAL_OFFSET) and
+               adapter_d_data = (golden_result(x"C200", CAL_OFFSET) xor x"0001") and
+               adapter_b_data = adapter_c_data and
+               adapter_d_data /= adapter_b_data
+            report "recovered D-outlier case did not provide the matching B/C pair"
+            severity error;
+
+        response_seen := false;
+        for response_wait_cycle in 1 to LANE_RESPONSE_TIMEOUT_CYCLES + 2 loop
+            wait until rising_edge(clk);
+            wait for 1 ns;
+            if response_valid = '1' then
+                response_seen := true;
+                exit;
+            end if;
+        end loop;
+        assert response_seen
+            report "timed out waiting for the recovered D-outlier response"
+            severity error;
+        check_response(
+            "recovered-triplex D outlier",
+            std_logic_vector(persistent_sequence_id),
+            golden_result(x"C200", CAL_OFFSET),
+            RESULT_QUALITY_NOMINAL,
+            '1',
+            '1',
+            REPLICA_D_ID,
+            MODE_TRIPLEX_RECOVERED,
+            "1110",
+            "0000",
+            "0001"
+        );
+        consume_response(response_ready);
+
+        wait until falling_edge(clk);
+        fault_enable_a <= '0';
+        fault_type_a <= "00";
+        data_xor_mask_a <= x"0000";
+        sequence_xor_mask_a <= x"0000";
+        delay_cycles_a <= 0;
+        fault_enable_b <= '0';
+        fault_type_b <= "00";
+        data_xor_mask_b <= x"0000";
+        sequence_xor_mask_b <= x"0000";
+        delay_cycles_b <= 0;
+        fault_enable_c <= '0';
+        fault_type_c <= "00";
+        data_xor_mask_c <= x"0000";
+        sequence_xor_mask_c <= x"0000";
+        delay_cycles_c <= 0;
+        fault_enable_d <= '0';
+        fault_type_d <= "00";
+        data_xor_mask_d <= x"0000";
+        sequence_xor_mask_d <= x"0000";
+        delay_cycles_d <= 0;
+        wait for 1 ns;
+        assert fault_enable_a = '0' and fault_type_a = "00" and
+               data_xor_mask_a = x"0000" and sequence_xor_mask_a = x"0000" and
+               delay_cycles_a = 0 and
+               fault_enable_b = '0' and fault_type_b = "00" and
+               data_xor_mask_b = x"0000" and sequence_xor_mask_b = x"0000" and
+               delay_cycles_b = 0 and
+               fault_enable_c = '0' and fault_type_c = "00" and
+               data_xor_mask_c = x"0000" and sequence_xor_mask_c = x"0000" and
+               delay_cycles_c = 0 and
+               fault_enable_d = '0' and fault_type_d = "00" and
+               data_xor_mask_d = x"0000" and sequence_xor_mask_d = x"0000" and
+               delay_cycles_d = 0 and
+               system_mode = MODE_TRIPLEX_RECOVERED and
+               active_replica_mask = "1110" and
+               suspect_replica_mask = "0000" and
+               isolated_replica_mask = "0001" and
+               response_valid = '0' and sample_ready = '1'
+            report "D-outlier controls or recovered state were not restored"
+            severity error;
+
         persistent_sequence_id :=
             persistent_sequence_id + to_unsigned(1, persistent_sequence_id'length);
         submit_duplex_and_wait_for_response(
@@ -2672,7 +3508,400 @@ begin
             report "fresh post-reset response was not consumed exactly once"
             severity error;
 
-        report "AVFT CORE PHASE 1 AND 3.4.3.2-3.4.3.6-B INTEGRATION TESTS PASSED"
+        -- Phase 4.1 gap A: isolate B, reset, then independently isolate C.
+        persistent_sequence_id := to_unsigned(16#6C00#, 16);
+        wait until falling_edge(clk);
+        assert system_mode = MODE_TRIPLEX_NOMINAL and
+               active_replica_mask = "0111" and
+               suspect_replica_mask = "0000" and
+               isolated_replica_mask = "0000" and
+               response_valid = '0' and response_ready = '0' and
+               sample_valid = '0' and sample_ready = '1'
+            report "persistent B campaign did not begin from clean initial triplex"
+            severity error;
+        fault_enable_a <= '0';
+        fault_type_a <= "00";
+        data_xor_mask_a <= x"0000";
+        sequence_xor_mask_a <= x"0000";
+        delay_cycles_a <= 0;
+        fault_enable_b <= '0';
+        fault_type_b <= "00";
+        data_xor_mask_b <= x"0000";
+        sequence_xor_mask_b <= x"0000";
+        delay_cycles_b <= 0;
+        fault_enable_c <= '0';
+        fault_type_c <= "00";
+        data_xor_mask_c <= x"0000";
+        sequence_xor_mask_c <= x"0000";
+        delay_cycles_c <= 0;
+        fault_enable_d <= '0';
+        fault_type_d <= "00";
+        data_xor_mask_d <= x"0000";
+        sequence_xor_mask_d <= x"0000";
+        delay_cycles_d <= 0;
+        wait for 1 ns;
+        assert fault_enable_a = '0' and fault_type_a = "00" and
+               data_xor_mask_a = x"0000" and sequence_xor_mask_a = x"0000" and
+               delay_cycles_a = 0 and
+               fault_enable_b = '0' and fault_type_b = "00" and
+               data_xor_mask_b = x"0000" and sequence_xor_mask_b = x"0000" and
+               delay_cycles_b = 0 and
+               fault_enable_c = '0' and fault_type_c = "00" and
+               data_xor_mask_c = x"0000" and sequence_xor_mask_c = x"0000" and
+               delay_cycles_c = 0 and
+               fault_enable_d = '0' and fault_type_d = "00" and
+               data_xor_mask_d = x"0000" and sequence_xor_mask_d = x"0000" and
+               delay_cycles_d = 0
+            report "persistent B adapters were not configured normally"
+            severity error;
+
+        for outlier_transaction_index in 1 to MISMATCH_PERSISTENCE loop
+            persistent_sequence_id :=
+                persistent_sequence_id + to_unsigned(1, persistent_sequence_id'length);
+            submit_initial_triplex_b_c_profile_and_wait(
+                "persistent B outlier",
+                x"B100",
+                std_logic_vector(persistent_sequence_id),
+                REPLICA_B_ID,
+                sample_data,
+                sample_sequence_id,
+                sample_valid,
+                fault_enable_b,
+                fault_type_b,
+                data_xor_mask_b,
+                sequence_xor_mask_b,
+                delay_cycles_b,
+                fault_enable_c,
+                fault_type_c,
+                data_xor_mask_c,
+                sequence_xor_mask_c,
+                delay_cycles_c
+            );
+            if outlier_transaction_index < MISMATCH_PERSISTENCE then
+                check_response(
+                    "persistent B outlier before threshold",
+                    std_logic_vector(persistent_sequence_id),
+                    golden_result(x"B100", CAL_OFFSET),
+                    RESULT_QUALITY_NOMINAL,
+                    '1',
+                    '1',
+                    REPLICA_B_ID,
+                    MODE_TRIPLEX_SUSPECT,
+                    "0111",
+                    "0010",
+                    "0000"
+                );
+            else
+                check_response(
+                    "M-th persistent B outlier",
+                    std_logic_vector(persistent_sequence_id),
+                    golden_result(x"B100", CAL_OFFSET),
+                    RESULT_QUALITY_DEGRADED,
+                    '1',
+                    '1',
+                    REPLICA_B_ID,
+                    MODE_DEGRADED_DUPLEX,
+                    "0101",
+                    "0000",
+                    "0010"
+                );
+            end if;
+            consume_response(response_ready);
+        end loop;
+
+        wait until falling_edge(clk);
+        fault_enable_a <= '0';
+        fault_type_a <= "00";
+        data_xor_mask_a <= x"0000";
+        sequence_xor_mask_a <= x"0000";
+        delay_cycles_a <= 0;
+        fault_enable_b <= '0';
+        fault_type_b <= "00";
+        data_xor_mask_b <= x"0000";
+        sequence_xor_mask_b <= x"0000";
+        delay_cycles_b <= 0;
+        fault_enable_c <= '0';
+        fault_type_c <= "00";
+        data_xor_mask_c <= x"0000";
+        sequence_xor_mask_c <= x"0000";
+        delay_cycles_c <= 0;
+        fault_enable_d <= '0';
+        fault_type_d <= "00";
+        data_xor_mask_d <= x"0000";
+        sequence_xor_mask_d <= x"0000";
+        delay_cycles_d <= 0;
+        wait for 1 ns;
+        assert fault_enable_a = '0' and fault_type_a = "00" and
+               data_xor_mask_a = x"0000" and sequence_xor_mask_a = x"0000" and
+               delay_cycles_a = 0 and
+               fault_enable_b = '0' and fault_type_b = "00" and
+               data_xor_mask_b = x"0000" and sequence_xor_mask_b = x"0000" and
+               delay_cycles_b = 0 and
+               fault_enable_c = '0' and fault_type_c = "00" and
+               data_xor_mask_c = x"0000" and sequence_xor_mask_c = x"0000" and
+               delay_cycles_c = 0 and
+               fault_enable_d = '0' and fault_type_d = "00" and
+               data_xor_mask_d = x"0000" and sequence_xor_mask_d = x"0000" and
+               delay_cycles_d = 0 and
+               system_mode = MODE_DEGRADED_DUPLEX and
+               active_replica_mask = "0101" and
+               suspect_replica_mask = "0000" and
+               isolated_replica_mask = "0010" and
+               response_valid = '0' and sample_ready = '1'
+            report "B isolation or adapter controls were not restored"
+            severity error;
+        persistent_sequence_id :=
+            persistent_sequence_id + to_unsigned(1, persistent_sequence_id'length);
+        submit_initial_triplex_b_c_profile_and_wait(
+            "clean transaction after B isolation",
+            x"B200",
+            std_logic_vector(persistent_sequence_id),
+            "00",
+            sample_data,
+            sample_sequence_id,
+            sample_valid,
+            fault_enable_b,
+            fault_type_b,
+            data_xor_mask_b,
+            sequence_xor_mask_b,
+            delay_cycles_b,
+            fault_enable_c,
+            fault_type_c,
+            data_xor_mask_c,
+            sequence_xor_mask_c,
+            delay_cycles_c
+        );
+        check_response(
+            "clean transaction after B isolation",
+            std_logic_vector(persistent_sequence_id),
+            golden_result(x"B200", CAL_OFFSET),
+            RESULT_QUALITY_DEGRADED,
+            '0',
+            '0',
+            "00",
+            MODE_SPARE_QUALIFYING,
+            "0101",
+            "0000",
+            "0010"
+        );
+        consume_response(response_ready);
+        assert response_valid = '0' and sample_ready = '1' and
+               system_mode = MODE_SPARE_QUALIFYING and
+               active_replica_mask = "0101" and
+               suspect_replica_mask = "0000" and
+               isolated_replica_mask = "0010"
+            report "B-isolated clean response was not consumed in degraded duplex"
+            severity error;
+
+        wait until falling_edge(clk);
+        assert system_mode = MODE_SPARE_QUALIFYING and
+               active_replica_mask = "0101" and
+               suspect_replica_mask = "0000" and
+               isolated_replica_mask = "0010" and
+               response_valid = '0' and response_ready = '0' and
+               sample_valid = '0' and sample_ready = '1'
+            report "reset between B/C campaigns did not begin from an idle B-isolated state"
+            severity error;
+        rst_n <= '0';
+        wait until rising_edge(clk);
+        wait for 1 ns;
+        check_reset_public_state("reset between B and C isolation campaigns");
+
+        wait until falling_edge(clk);
+        rst_n <= '1';
+        wait_for_nominal_after_reset("recovery between B and C isolation campaigns");
+        assert response_valid = '0' and
+               system_mode = MODE_TRIPLEX_NOMINAL and
+               active_replica_mask = "0111" and
+               suspect_replica_mask = "0000" and
+               isolated_replica_mask = "0000"
+            report "B-isolation state or response remained after campaign reset"
+            severity error;
+
+        wait until falling_edge(clk);
+        assert system_mode = MODE_TRIPLEX_NOMINAL and
+               active_replica_mask = "0111" and
+               suspect_replica_mask = "0000" and
+               isolated_replica_mask = "0000" and
+               response_valid = '0' and response_ready = '0' and
+               sample_valid = '0' and sample_ready = '1'
+            report "persistent C campaign did not begin from clean initial triplex"
+            severity error;
+        fault_enable_a <= '0';
+        fault_type_a <= "00";
+        data_xor_mask_a <= x"0000";
+        sequence_xor_mask_a <= x"0000";
+        delay_cycles_a <= 0;
+        fault_enable_b <= '0';
+        fault_type_b <= "00";
+        data_xor_mask_b <= x"0000";
+        sequence_xor_mask_b <= x"0000";
+        delay_cycles_b <= 0;
+        fault_enable_c <= '0';
+        fault_type_c <= "00";
+        data_xor_mask_c <= x"0000";
+        sequence_xor_mask_c <= x"0000";
+        delay_cycles_c <= 0;
+        fault_enable_d <= '0';
+        fault_type_d <= "00";
+        data_xor_mask_d <= x"0000";
+        sequence_xor_mask_d <= x"0000";
+        delay_cycles_d <= 0;
+        wait for 1 ns;
+        assert fault_enable_a = '0' and fault_type_a = "00" and
+               data_xor_mask_a = x"0000" and sequence_xor_mask_a = x"0000" and
+               delay_cycles_a = 0 and
+               fault_enable_b = '0' and fault_type_b = "00" and
+               data_xor_mask_b = x"0000" and sequence_xor_mask_b = x"0000" and
+               delay_cycles_b = 0 and
+               fault_enable_c = '0' and fault_type_c = "00" and
+               data_xor_mask_c = x"0000" and sequence_xor_mask_c = x"0000" and
+               delay_cycles_c = 0 and
+               fault_enable_d = '0' and fault_type_d = "00" and
+               data_xor_mask_d = x"0000" and sequence_xor_mask_d = x"0000" and
+               delay_cycles_d = 0
+            report "persistent C adapters were not configured normally"
+            severity error;
+
+        for outlier_transaction_index in 1 to MISMATCH_PERSISTENCE loop
+            persistent_sequence_id :=
+                persistent_sequence_id + to_unsigned(1, persistent_sequence_id'length);
+            submit_initial_triplex_b_c_profile_and_wait(
+                "persistent C outlier",
+                x"C100",
+                std_logic_vector(persistent_sequence_id),
+                REPLICA_C_ID,
+                sample_data,
+                sample_sequence_id,
+                sample_valid,
+                fault_enable_b,
+                fault_type_b,
+                data_xor_mask_b,
+                sequence_xor_mask_b,
+                delay_cycles_b,
+                fault_enable_c,
+                fault_type_c,
+                data_xor_mask_c,
+                sequence_xor_mask_c,
+                delay_cycles_c
+            );
+            if outlier_transaction_index < MISMATCH_PERSISTENCE then
+                check_response(
+                    "persistent C outlier before threshold",
+                    std_logic_vector(persistent_sequence_id),
+                    golden_result(x"C100", CAL_OFFSET),
+                    RESULT_QUALITY_NOMINAL,
+                    '1',
+                    '1',
+                    REPLICA_C_ID,
+                    MODE_TRIPLEX_SUSPECT,
+                    "0111",
+                    "0100",
+                    "0000"
+                );
+            else
+                check_response(
+                    "M-th persistent C outlier",
+                    std_logic_vector(persistent_sequence_id),
+                    golden_result(x"C100", CAL_OFFSET),
+                    RESULT_QUALITY_DEGRADED,
+                    '1',
+                    '1',
+                    REPLICA_C_ID,
+                    MODE_DEGRADED_DUPLEX,
+                    "0011",
+                    "0000",
+                    "0100"
+                );
+            end if;
+            consume_response(response_ready);
+        end loop;
+
+        wait until falling_edge(clk);
+        fault_enable_a <= '0';
+        fault_type_a <= "00";
+        data_xor_mask_a <= x"0000";
+        sequence_xor_mask_a <= x"0000";
+        delay_cycles_a <= 0;
+        fault_enable_b <= '0';
+        fault_type_b <= "00";
+        data_xor_mask_b <= x"0000";
+        sequence_xor_mask_b <= x"0000";
+        delay_cycles_b <= 0;
+        fault_enable_c <= '0';
+        fault_type_c <= "00";
+        data_xor_mask_c <= x"0000";
+        sequence_xor_mask_c <= x"0000";
+        delay_cycles_c <= 0;
+        fault_enable_d <= '0';
+        fault_type_d <= "00";
+        data_xor_mask_d <= x"0000";
+        sequence_xor_mask_d <= x"0000";
+        delay_cycles_d <= 0;
+        wait for 1 ns;
+        assert fault_enable_a = '0' and fault_type_a = "00" and
+               data_xor_mask_a = x"0000" and sequence_xor_mask_a = x"0000" and
+               delay_cycles_a = 0 and
+               fault_enable_b = '0' and fault_type_b = "00" and
+               data_xor_mask_b = x"0000" and sequence_xor_mask_b = x"0000" and
+               delay_cycles_b = 0 and
+               fault_enable_c = '0' and fault_type_c = "00" and
+               data_xor_mask_c = x"0000" and sequence_xor_mask_c = x"0000" and
+               delay_cycles_c = 0 and
+               fault_enable_d = '0' and fault_type_d = "00" and
+               data_xor_mask_d = x"0000" and sequence_xor_mask_d = x"0000" and
+               delay_cycles_d = 0 and
+               system_mode = MODE_DEGRADED_DUPLEX and
+               active_replica_mask = "0011" and
+               suspect_replica_mask = "0000" and
+               isolated_replica_mask = "0100" and
+               response_valid = '0' and sample_ready = '1'
+            report "C isolation or adapter controls were not restored"
+            severity error;
+        persistent_sequence_id :=
+            persistent_sequence_id + to_unsigned(1, persistent_sequence_id'length);
+        submit_initial_triplex_b_c_profile_and_wait(
+            "clean transaction after C isolation",
+            x"C200",
+            std_logic_vector(persistent_sequence_id),
+            "00",
+            sample_data,
+            sample_sequence_id,
+            sample_valid,
+            fault_enable_b,
+            fault_type_b,
+            data_xor_mask_b,
+            sequence_xor_mask_b,
+            delay_cycles_b,
+            fault_enable_c,
+            fault_type_c,
+            data_xor_mask_c,
+            sequence_xor_mask_c,
+            delay_cycles_c
+        );
+        check_response(
+            "clean transaction after C isolation",
+            std_logic_vector(persistent_sequence_id),
+            golden_result(x"C200", CAL_OFFSET),
+            RESULT_QUALITY_DEGRADED,
+            '0',
+            '0',
+            "00",
+            MODE_SPARE_QUALIFYING,
+            "0011",
+            "0000",
+            "0100"
+        );
+        consume_response(response_ready);
+        assert response_valid = '0' and sample_ready = '1' and
+               system_mode = MODE_SPARE_QUALIFYING and
+               active_replica_mask = "0011" and
+               suspect_replica_mask = "0000" and
+               isolated_replica_mask = "0100"
+            report "C-isolated clean response was not consumed in degraded duplex"
+            severity error;
+
+        report "AVFT CORE PHASE 1 AND 3.4.3.2-3.4.3.6-B AND PHASE 4.1 ALL-DIFFERENT, RECOVERED C/D, INITIAL B/C ISOLATION, AND INITIAL D SHADOW MONITORING TESTS PASSED"
             severity note;
         simulation_done <= '1';
         wait;
