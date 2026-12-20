@@ -74,18 +74,19 @@ architecture structural of avft_core is
     signal suspect_replica_mask_internal : std_logic_vector(3 downto 0);
     signal isolated_replica_mask_internal : std_logic_vector(3 downto 0);
 
-    -- Future Mismatch Monitor, Management Unit, and Response Supervisor connections.
+    -- Voter diagnostics feed management/monitoring; outlier response fields remain future.
     signal voter_outlier_id_valid : std_logic;
     signal voter_outlier_id       : std_logic_vector(1 downto 0);
 
-    -- Reserved until Mismatch Monitor integration; intentionally undriven here.
+    -- Mismatch Monitor look-ahead feeds management and the future Response Supervisor.
     signal isolation_request_internal    : std_logic;
     signal isolation_replica_id_internal : std_logic_vector(1 downto 0);
+    signal triplex_transaction_close_internal : std_logic;
 
-    -- Shared with the Management Unit and future Standby Qualifier.
+    -- Shared with the Management Unit and Standby Qualifier.
     signal qualification_enable_internal : std_logic;
 
-    -- Reserved until Standby Qualifier integration; intentionally undriven here.
+    -- Qualifier look-ahead feeds the Management Unit and future Response Supervisor.
     signal promotion_request_internal : std_logic;
 
     -- Future Response Supervisor connections.
@@ -105,6 +106,12 @@ begin
     qualification_enable_internal <= '1'
         when system_mode_internal = MODE_DEGRADED_DUPLEX or
              system_mode_internal = MODE_SPARE_QUALIFYING
+        else '0';
+
+    triplex_transaction_close_internal <= '1'
+        when transaction_close = '1' and
+             (system_mode_internal = MODE_TRIPLEX_NOMINAL or
+              system_mode_internal = MODE_TRIPLEX_SUSPECT)
         else '0';
 
     replica_a_valid_for_consumers <= transaction_pending and replica_a_valid;
@@ -154,6 +161,51 @@ begin
             agreement_mask              => agreement_mask_internal,
             outlier_id_valid            => voter_outlier_id_valid,
             outlier_id                  => voter_outlier_id
+        );
+
+    u_mismatch_monitor : entity work.mismatch_monitor
+        generic map (
+            MISMATCH_PERSISTENCE => MISMATCH_PERSISTENCE
+        )
+        port map (
+            clk                       => clk,
+            rst_n                     => rst_n,
+            triplex_transaction_close => triplex_transaction_close_internal,
+            outlier_id_valid          => voter_outlier_id_valid,
+            outlier_id                => voter_outlier_id,
+            a_mismatch_count          => open,
+            b_mismatch_count          => open,
+            c_mismatch_count          => open,
+            isolation_request         => isolation_request_internal,
+            isolation_replica_id      => isolation_replica_id_internal
+        );
+
+    u_standby_qualifier : entity work.standby_qualifier
+        generic map (
+            STANDBY_QUALIFY_SAMPLES => STANDBY_QUALIFY_SAMPLES
+        )
+        port map (
+            clk                  => clk,
+            rst_n                => rst_n,
+            transaction_close    => transaction_close,
+            qualification_enable => qualification_enable_internal,
+            expected_sequence_id => captured_sequence_id_internal,
+            active_replica_mask   => active_replica_mask_internal,
+            isolated_replica_mask => isolated_replica_mask_internal,
+            replica_a_valid       => replica_a_valid_for_consumers,
+            replica_a_sequence_id => replica_a_sequence_id,
+            replica_a_data        => replica_a_data,
+            replica_b_valid       => replica_b_valid_for_consumers,
+            replica_b_sequence_id => replica_b_sequence_id,
+            replica_b_data        => replica_b_data,
+            replica_c_valid       => replica_c_valid_for_consumers,
+            replica_c_sequence_id => replica_c_sequence_id,
+            replica_c_data        => replica_c_data,
+            replica_d_valid       => replica_d_valid_for_consumers,
+            replica_d_sequence_id => replica_d_sequence_id,
+            replica_d_data        => replica_d_data,
+            qualification_count   => open,
+            promotion_request    => promotion_request_internal
         );
 
     u_management_unit : entity work.management_unit
