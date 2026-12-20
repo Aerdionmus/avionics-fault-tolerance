@@ -13,9 +13,295 @@ entity tb_avft_core is
 end entity tb_avft_core;
 
 architecture test of tb_avft_core is
+    constant INSTRUMENTATION_MAX_TRANSACTIONS : positive := 2048;
+    constant INSTRUMENTATION_MAX_EVENTS       : positive :=
+        INSTRUMENTATION_MAX_TRANSACTIONS * 64;
+
+    subtype replica_index_t is natural range 0 to 3;
+    subtype optional_replica_index_t is integer range -1 to 3;
+    type replica_index_array_t is array (replica_index_t) of natural;
+    type replica_fault_id_array_t is array (replica_index_t) of natural;
+
+    type fault_profile_t is record
+        enabled            : std_logic;
+        fault_type         : std_logic_vector(1 downto 0);
+        data_xor_mask      : std_logic_vector(15 downto 0);
+        sequence_xor_mask  : std_logic_vector(15 downto 0);
+        delay_cycles       : natural range 0 to 255;
+    end record fault_profile_t;
+
+    constant NORMAL_FAULT_PROFILE : fault_profile_t := (
+        enabled           => '0',
+        fault_type        => "00",
+        data_xor_mask     => (others => '0'),
+        sequence_xor_mask => (others => '0'),
+        delay_cycles      => 0
+    );
+
+    type fault_profile_array_t is array (replica_index_t) of fault_profile_t;
+
+    type replica_sample_t is record
+        valid       : std_logic;
+        sequence_id : std_logic_vector(15 downto 0);
+        data        : std_logic_vector(15 downto 0);
+    end record replica_sample_t;
+
+    type replica_sample_array_t is array (replica_index_t) of replica_sample_t;
+
+    type fault_episode_state_t is record
+        active  : boolean;
+        event_id : natural;
+        profile : fault_profile_t;
+    end record fault_episode_state_t;
+
+    constant EMPTY_FAULT_EPISODE : fault_episode_state_t := (
+        active   => false,
+        event_id => 0,
+        profile  => NORMAL_FAULT_PROFILE
+    );
+
+    type fault_episode_array_t is array (replica_index_t) of fault_episode_state_t;
+
+    type transaction_terminal_t is (
+        TX_OPEN,
+        TX_RESPONSE_HANDSHAKEN,
+        TX_RESET_ABORTED_BEFORE_PRODUCTION,
+        TX_RESET_ABORTED_AFTER_PRODUCTION,
+        TX_PRODUCED_UNCONSUMED_AT_RUN_END,
+        TX_NO_RESPONSE_AT_RUN_END
+    );
+
+    type transaction_record_t is record
+        transaction_index       : natural;
+        accepted_cycle          : natural;
+        request_sequence_id     : std_logic_vector(15 downto 0);
+        accepted_sample         : std_logic_vector(15 downto 0);
+        golden_result_value     : std_logic_vector(15 downto 0);
+        response_produced       : boolean;
+        response_production_cycle : natural;
+        response_production_observation_id : natural;
+        response_handshake      : boolean;
+        response_handshake_cycle : natural;
+        response_handshake_observation_id : natural;
+        response_sequence_id    : std_logic_vector(15 downto 0);
+        result_valid_value      : std_logic;
+        result_data_value       : std_logic_vector(15 downto 0);
+        result_quality_value    : result_quality_t;
+        diagnostic_event_value : std_logic;
+        outlier_id_valid_value  : std_logic;
+        outlier_id_value        : std_logic_vector(1 downto 0);
+        close_observed          : boolean;
+        post_close_captured     : boolean;
+        close_cycle             : natural;
+        pre_close_mode          : system_mode_t;
+        post_close_mode         : system_mode_t;
+        pre_close_active_mask   : std_logic_vector(3 downto 0);
+        post_close_active_mask  : std_logic_vector(3 downto 0);
+        pre_close_suspect_mask  : std_logic_vector(3 downto 0);
+        post_close_suspect_mask : std_logic_vector(3 downto 0);
+        pre_close_isolated_mask : std_logic_vector(3 downto 0);
+        post_close_isolated_mask : std_logic_vector(3 downto 0);
+        pre_close_standby_ready : std_logic;
+        post_close_standby_ready : std_logic;
+        reset_aborted           : boolean;
+        reset_abort_cycle       : natural;
+        terminal_status         : transaction_terminal_t;
+    end record transaction_record_t;
+
+    constant EMPTY_TRANSACTION_RECORD : transaction_record_t := (
+        transaction_index        => 0,
+        accepted_cycle           => 0,
+        request_sequence_id      => (others => '0'),
+        accepted_sample          => (others => '0'),
+        golden_result_value      => (others => '0'),
+        response_produced        => false,
+        response_production_cycle => 0,
+        response_production_observation_id => 0,
+        response_handshake       => false,
+        response_handshake_cycle => 0,
+        response_handshake_observation_id => 0,
+        response_sequence_id     => (others => '0'),
+        result_valid_value       => '0',
+        result_data_value        => (others => '0'),
+        result_quality_value     => RESULT_QUALITY_NOMINAL,
+        diagnostic_event_value  => '0',
+        outlier_id_valid_value   => '0',
+        outlier_id_value         => "00",
+        close_observed           => false,
+        post_close_captured      => false,
+        close_cycle              => 0,
+        pre_close_mode           => MODE_INITIALISING,
+        post_close_mode          => MODE_INITIALISING,
+        pre_close_active_mask    => (others => '0'),
+        post_close_active_mask  => (others => '0'),
+        pre_close_suspect_mask   => (others => '0'),
+        post_close_suspect_mask  => (others => '0'),
+        pre_close_isolated_mask  => (others => '0'),
+        post_close_isolated_mask => (others => '0'),
+        pre_close_standby_ready  => '0',
+        post_close_standby_ready => '0',
+        reset_aborted            => false,
+        reset_abort_cycle        => 0,
+        terminal_status          => TX_OPEN
+    );
+
+    type transaction_buffer_t is array (
+        1 to INSTRUMENTATION_MAX_TRANSACTIONS
+    ) of transaction_record_t;
+
+    type replica_record_t is record
+        transaction_index       : natural;
+        request_sequence_id     : std_logic_vector(15 downto 0);
+        replica_index           : replica_index_t;
+        fault_event_id          : natural;
+        commanded_profile       : fault_profile_t;
+        raw_record              : replica_sample_t;
+        adapted_record          : replica_sample_t;
+        record_sample_cycle     : natural;
+        adapted_valid_asserted  : boolean;
+        adapted_valid_assert_cycle : natural;
+    end record replica_record_t;
+
+    constant EMPTY_REPLICA_RECORD : replica_record_t := (
+        transaction_index          => 0,
+        request_sequence_id        => (others => '0'),
+        replica_index              => 0,
+        fault_event_id             => 0,
+        commanded_profile          => NORMAL_FAULT_PROFILE,
+        raw_record                 => (valid => '0', sequence_id => (others => '0'), data => (others => '0')),
+        adapted_record             => (valid => '0', sequence_id => (others => '0'), data => (others => '0')),
+        record_sample_cycle        => 0,
+        adapted_valid_asserted     => false,
+        adapted_valid_assert_cycle => 0
+    );
+
+    type replica_record_matrix_t is array (
+        1 to INSTRUMENTATION_MAX_TRANSACTIONS,
+        replica_index_t
+    ) of replica_record_t;
+
+    type instrumentation_event_kind_t is (
+        EVENT_RUN_START,
+        EVENT_REQUEST_ACCEPT,
+        EVENT_FAULT_ACTIVATION,
+        EVENT_FAULT_RESTORATION,
+        EVENT_FAULT_RESET_TERMINATION,
+        EVENT_RESPONSE_PRODUCTION,
+        EVENT_RESPONSE_HANDSHAKE,
+        EVENT_DIAGNOSTIC,
+        EVENT_OUTLIER_REPORTED,
+        EVENT_ADAPTED_VALID_ASSERT,
+        EVENT_ISOLATION_TRANSITION,
+        EVENT_PROMOTION_TRANSITION,
+        EVENT_MODE_TRANSITION,
+        EVENT_RESET_ASSERTED,
+        EVENT_RESET_DEASSERTED,
+        EVENT_RESET_ABORT,
+        EVENT_RUN_END
+    );
+
+    type instrumentation_edge_phase_t is (
+        EDGE_PRE_FIRST_RISING,
+        EDGE_PRE_RISING,
+        EDGE_POST_RISING_SETTLED,
+        EDGE_FALLING,
+        EDGE_BETWEEN_EDGES
+    );
+
+    type instrumentation_event_t is record
+        event_index          : natural;
+        observation_id       : natural;
+        fault_event_id       : natural;
+        cycle_index          : natural;
+        transaction_index    : natural;
+        simulation_time      : time;
+        edge_phase           : instrumentation_edge_phase_t;
+        event_kind           : instrumentation_event_kind_t;
+        replica_index        : optional_replica_index_t;
+        fault_profile        : fault_profile_t;
+        reported_outlier_id  : std_logic_vector(1 downto 0);
+        response_sequence_id : std_logic_vector(15 downto 0);
+        mode_before          : system_mode_t;
+        mode_after           : system_mode_t;
+        active_mask_before   : std_logic_vector(3 downto 0);
+        active_mask_after    : std_logic_vector(3 downto 0);
+        suspect_mask_before  : std_logic_vector(3 downto 0);
+        suspect_mask_after   : std_logic_vector(3 downto 0);
+        isolated_mask_before : std_logic_vector(3 downto 0);
+        isolated_mask_after  : std_logic_vector(3 downto 0);
+    end record instrumentation_event_t;
+
+    constant EMPTY_INSTRUMENTATION_EVENT : instrumentation_event_t := (
+        event_index          => 0,
+        observation_id       => 0,
+        fault_event_id       => 0,
+        cycle_index          => 0,
+        transaction_index    => 0,
+        simulation_time      => 0 ns,
+        edge_phase           => EDGE_BETWEEN_EDGES,
+        event_kind           => EVENT_RUN_START,
+        replica_index        => -1,
+        fault_profile        => NORMAL_FAULT_PROFILE,
+        reported_outlier_id  => "00",
+        response_sequence_id => (others => '0'),
+        mode_before          => MODE_INITIALISING,
+        mode_after           => MODE_INITIALISING,
+        active_mask_before   => (others => '0'),
+        active_mask_after    => (others => '0'),
+        suspect_mask_before  => (others => '0'),
+        suspect_mask_after   => (others => '0'),
+        isolated_mask_before => (others => '0'),
+        isolated_mask_after  => (others => '0')
+    );
+
+    type event_buffer_t is array (
+        1 to INSTRUMENTATION_MAX_EVENTS
+    ) of instrumentation_event_t;
+
+    type event_signature_t is record
+        assigned          : boolean;
+        cycle_index       : natural;
+        transaction_index : natural;
+        simulation_time   : time;
+        edge_phase        : instrumentation_edge_phase_t;
+        event_kind        : instrumentation_event_kind_t;
+    end record event_signature_t;
+
+    constant EMPTY_EVENT_SIGNATURE : event_signature_t := (
+        assigned          => false,
+        cycle_index       => 0,
+        transaction_index => 0,
+        simulation_time   => 0 ns,
+        edge_phase        => EDGE_BETWEEN_EDGES,
+        event_kind        => EVENT_RUN_START
+    );
+
+    type event_signature_buffer_t is array (
+        1 to INSTRUMENTATION_MAX_EVENTS
+    ) of event_signature_t;
+
+    type fault_lifecycle_t is record
+        replica_index       : replica_index_t;
+        activation_count    : natural;
+        termination_count   : natural;
+    end record fault_lifecycle_t;
+
+    type fault_lifecycle_buffer_t is array (
+        1 to INSTRUMENTATION_MAX_EVENTS
+    ) of fault_lifecycle_t;
+
+    signal instrumentation_settle_toggle : std_logic := '0';
+
     signal clk             : std_logic := '0';
     signal rst_n           : std_logic := '0';
     signal simulation_done : std_logic := '0';
+    signal collision_test_clk : std_logic := '0';
+    signal collision_test_rst_n : std_logic := '0';
+    signal collision_test_case : natural range 0 to 3 := 0;
+    signal collision_test_detected : std_logic_vector(2 downto 0) :=
+        (others => '0');
+    signal collision_test_falling_reset_seen : std_logic := '0';
+    signal collision_test_unexpected : std_logic := '0';
 
     signal sample_valid       : std_logic := '0';
     signal sample_ready       : std_logic;
@@ -101,6 +387,220 @@ architecture test of tb_avft_core is
         end if;
         return std_logic_vector(to_unsigned(total, 16));
     end function golden_result;
+
+    impure function commanded_profile(
+        replica_index : replica_index_t
+    ) return fault_profile_t is
+    begin
+        case replica_index is
+            when 0 =>
+                return (
+                    enabled           => fault_enable_a,
+                    fault_type        => fault_type_a,
+                    data_xor_mask     => data_xor_mask_a,
+                    sequence_xor_mask => sequence_xor_mask_a,
+                    delay_cycles      => delay_cycles_a
+                );
+            when 1 =>
+                return (
+                    enabled           => fault_enable_b,
+                    fault_type        => fault_type_b,
+                    data_xor_mask     => data_xor_mask_b,
+                    sequence_xor_mask => sequence_xor_mask_b,
+                    delay_cycles      => delay_cycles_b
+                );
+            when 2 =>
+                return (
+                    enabled           => fault_enable_c,
+                    fault_type        => fault_type_c,
+                    data_xor_mask     => data_xor_mask_c,
+                    sequence_xor_mask => sequence_xor_mask_c,
+                    delay_cycles      => delay_cycles_c
+                );
+            when 3 =>
+                return (
+                    enabled           => fault_enable_d,
+                    fault_type        => fault_type_d,
+                    data_xor_mask     => data_xor_mask_d,
+                    sequence_xor_mask => sequence_xor_mask_d,
+                    delay_cycles      => delay_cycles_d
+                );
+        end case;
+    end function commanded_profile;
+
+    impure function raw_replica_sample(
+        replica_index : replica_index_t
+    ) return replica_sample_t is
+    begin
+        case replica_index is
+            when 0 =>
+                return (valid => raw_a_valid, sequence_id => raw_a_sequence_id, data => raw_a_data);
+            when 1 =>
+                return (valid => raw_b_valid, sequence_id => raw_b_sequence_id, data => raw_b_data);
+            when 2 =>
+                return (valid => raw_c_valid, sequence_id => raw_c_sequence_id, data => raw_c_data);
+            when 3 =>
+                return (valid => raw_d_valid, sequence_id => raw_d_sequence_id, data => raw_d_data);
+        end case;
+    end function raw_replica_sample;
+
+    impure function adapted_replica_sample(
+        replica_index : replica_index_t
+    ) return replica_sample_t is
+    begin
+        case replica_index is
+            when 0 =>
+                return (valid => adapter_a_valid, sequence_id => adapter_a_sequence_id, data => adapter_a_data);
+            when 1 =>
+                return (valid => adapter_b_valid, sequence_id => adapter_b_sequence_id, data => adapter_b_data);
+            when 2 =>
+                return (valid => adapter_c_valid, sequence_id => adapter_c_sequence_id, data => adapter_c_data);
+            when 3 =>
+                return (valid => adapter_d_valid, sequence_id => adapter_d_sequence_id, data => adapter_d_data);
+        end case;
+    end function adapted_replica_sample;
+
+    impure function adapter_valid_for_lane(
+        replica_index : replica_index_t
+    ) return std_logic is
+    begin
+        case replica_index is
+            when 0 =>
+                return adapter_a_valid;
+            when 1 =>
+                return adapter_b_valid;
+            when 2 =>
+                return adapter_c_valid;
+            when 3 =>
+                return adapter_d_valid;
+        end case;
+    end function adapter_valid_for_lane;
+
+    function is_normal_profile(profile : fault_profile_t) return boolean is
+    begin
+        return profile.enabled = NORMAL_FAULT_PROFILE.enabled and
+               profile.fault_type = NORMAL_FAULT_PROFILE.fault_type and
+               profile.data_xor_mask = NORMAL_FAULT_PROFILE.data_xor_mask and
+               profile.sequence_xor_mask = NORMAL_FAULT_PROFILE.sequence_xor_mask and
+               profile.delay_cycles = NORMAL_FAULT_PROFILE.delay_cycles;
+    end function is_normal_profile;
+
+    function same_profile(
+        left_profile  : fault_profile_t;
+        right_profile : fault_profile_t
+    ) return boolean is
+    begin
+        return left_profile.enabled = right_profile.enabled and
+               left_profile.fault_type = right_profile.fault_type and
+               left_profile.data_xor_mask = right_profile.data_xor_mask and
+               left_profile.sequence_xor_mask = right_profile.sequence_xor_mask and
+               left_profile.delay_cycles = right_profile.delay_cycles;
+    end function same_profile;
+
+    function reset_rising_edge_collision(
+        reset_transition_now : boolean;
+        rising_edge_now : boolean;
+        reset_transition_seen : boolean;
+        last_reset_transition_time : time;
+        rising_edge_seen : boolean;
+        last_rising_edge_time : time;
+        sample_time : time
+    ) return boolean is
+    begin
+        return (reset_transition_now and rising_edge_now) or
+               (rising_edge_now and reset_transition_seen and
+                last_reset_transition_time = sample_time) or
+               (reset_transition_now and rising_edge_seen and
+                last_rising_edge_time = sample_time);
+    end function reset_rising_edge_collision;
+
+    procedure initialize_event(
+        variable event_value : out instrumentation_event_t;
+        constant event_kind : in instrumentation_event_kind_t;
+        constant cycle_index : in natural;
+        constant transaction_index : in natural;
+        constant event_time : in time;
+        constant edge_phase : in instrumentation_edge_phase_t
+    ) is
+    begin
+        event_value := EMPTY_INSTRUMENTATION_EVENT;
+        event_value.event_kind := event_kind;
+        event_value.cycle_index := cycle_index;
+        event_value.transaction_index := transaction_index;
+        event_value.simulation_time := event_time;
+        event_value.edge_phase := edge_phase;
+    end procedure initialize_event;
+
+    procedure emit_observation(
+        variable event_records : inout event_buffer_t;
+        variable event_record_count : inout natural;
+        variable next_event_index : inout natural;
+        variable event_signatures : inout event_signature_buffer_t;
+        variable observation_count : inout natural;
+        variable created_observation_id : out natural;
+        constant base_event : in instrumentation_event_t;
+        constant associated_fault_ids : in replica_fault_id_array_t;
+        constant force_na_fault_id : in boolean
+    ) is
+        variable observation_id : natural;
+        variable event_row : instrumentation_event_t;
+        variable have_association : boolean;
+    begin
+        assert observation_count < INSTRUMENTATION_MAX_EVENTS
+            report "Instrumentation observation buffer capacity exceeded"
+            severity failure;
+        observation_count := observation_count + 1;
+        observation_id := observation_count;
+        created_observation_id := observation_id;
+
+        event_signatures(observation_id).assigned := true;
+        event_signatures(observation_id).cycle_index := base_event.cycle_index;
+        event_signatures(observation_id).transaction_index := base_event.transaction_index;
+        event_signatures(observation_id).simulation_time := base_event.simulation_time;
+        event_signatures(observation_id).edge_phase := base_event.edge_phase;
+        event_signatures(observation_id).event_kind := base_event.event_kind;
+
+        have_association := false;
+        if not force_na_fault_id then
+            for replica_index in replica_index_t loop
+                if associated_fault_ids(replica_index) /= 0 then
+                    event_row := base_event;
+                    event_row.observation_id := observation_id;
+                    event_row.fault_event_id := associated_fault_ids(replica_index);
+                    event_row.replica_index := replica_index;
+                    assert event_signatures(observation_id).assigned and
+                           event_row.cycle_index = event_signatures(observation_id).cycle_index and
+                           event_row.transaction_index = event_signatures(observation_id).transaction_index and
+                           event_row.simulation_time = event_signatures(observation_id).simulation_time and
+                           event_row.edge_phase = event_signatures(observation_id).edge_phase and
+                           event_row.event_kind = event_signatures(observation_id).event_kind
+                        report "Instrumentation association changed its observation signature"
+                        severity failure;
+                    assert event_record_count < INSTRUMENTATION_MAX_EVENTS
+                        report "Instrumentation event buffer capacity exceeded"
+                        severity failure;
+                    event_record_count := event_record_count + 1;
+                    next_event_index := next_event_index + 1;
+                    event_row.event_index := next_event_index;
+                    event_records(event_record_count) := event_row;
+                    have_association := true;
+                end if;
+            end loop;
+        end if;
+
+        if force_na_fault_id or not have_association then
+            event_row := base_event;
+            event_row.observation_id := observation_id;
+            event_row.fault_event_id := 0;
+            assert event_record_count < INSTRUMENTATION_MAX_EVENTS
+                report "Instrumentation event buffer capacity exceeded"
+                severity failure;
+            event_record_count := event_record_count + 1;
+            next_event_index := next_event_index + 1;
+            event_row.event_index := next_event_index;
+            event_records(event_record_count) := event_row;
+        end if;
+    end procedure emit_observation;
 
     function triplex_outlier_quality(
         prior_outlier_count : natural
@@ -876,6 +1376,123 @@ architecture test of tb_avft_core is
 begin
     request_accept <= sample_valid and sample_ready;
 
+    reset_rising_edge_collision_guard : process(clk, rst_n)
+        variable reset_transition_seen : boolean := false;
+        variable last_reset_transition_time : time := 0 ns;
+        variable rising_edge_seen : boolean := false;
+        variable last_rising_edge_time : time := 0 ns;
+    begin
+        if clk'event or rst_n'event then
+            assert not reset_rising_edge_collision(
+                rst_n'event,
+                clk'event and rising_edge(clk),
+                reset_transition_seen,
+                last_reset_transition_time,
+                rising_edge_seen,
+                last_rising_edge_time,
+                now
+            )
+                report "Reset must not transition on a rising clock edge"
+                severity failure;
+
+            if rst_n'event then
+                reset_transition_seen := true;
+                last_reset_transition_time := now;
+            end if;
+            if clk'event and rising_edge(clk) then
+                rising_edge_seen := true;
+                last_rising_edge_time := now;
+            end if;
+        end if;
+    end process reset_rising_edge_collision_guard;
+
+    reset_rising_edge_collision_self_check : process(
+        collision_test_clk,
+        collision_test_rst_n
+    )
+        variable reset_transition_seen : boolean := false;
+        variable last_reset_transition_time : time := 0 ns;
+        variable rising_edge_seen : boolean := false;
+        variable last_rising_edge_time : time := 0 ns;
+    begin
+        if collision_test_clk'event or collision_test_rst_n'event then
+            if reset_rising_edge_collision(
+                collision_test_rst_n'event,
+                collision_test_clk'event and rising_edge(collision_test_clk),
+                reset_transition_seen,
+                last_reset_transition_time,
+                rising_edge_seen,
+                last_rising_edge_time,
+                now
+            ) then
+                case collision_test_case is
+                    when 0 =>
+                        collision_test_detected(0) <= '1';
+                    when 1 =>
+                        collision_test_detected(1) <= '1';
+                    when 2 =>
+                        collision_test_detected(2) <= '1';
+                    when others =>
+                        collision_test_unexpected <= '1';
+                end case;
+            end if;
+
+            if collision_test_clk'event and
+               falling_edge(collision_test_clk) and
+               collision_test_rst_n'event then
+                collision_test_falling_reset_seen <= '1';
+            end if;
+
+            if collision_test_rst_n'event then
+                reset_transition_seen := true;
+                last_reset_transition_time := now;
+            end if;
+            if collision_test_clk'event and
+               rising_edge(collision_test_clk) then
+                rising_edge_seen := true;
+                last_rising_edge_time := now;
+            end if;
+        end if;
+    end process reset_rising_edge_collision_self_check;
+
+    reset_rising_edge_collision_test_stimulus : process
+    begin
+        wait for 10 ns;
+        collision_test_clk <= '1';
+        collision_test_rst_n <= '1';
+
+        wait for 5 ns;
+        collision_test_clk <= '0';
+        collision_test_rst_n <= '0';
+
+        wait for 5 ns;
+        collision_test_case <= 1;
+        collision_test_clk <= '1';
+        wait for 0 ns;
+        collision_test_rst_n <= '1';
+
+        wait for 5 ns;
+        collision_test_case <= 3;
+        collision_test_clk <= '0';
+        collision_test_rst_n <= '0';
+
+        wait for 5 ns;
+        collision_test_case <= 2;
+        collision_test_rst_n <= '1';
+        wait for 0 ns;
+        collision_test_clk <= '1';
+
+        wait for 5 ns;
+        assert collision_test_detected = "111"
+            report "Reset collision self-check missed a required event ordering"
+            severity failure;
+        assert collision_test_falling_reset_seen = '1' and
+               collision_test_unexpected = '0'
+            report "A legal falling-edge reset was rejected"
+            severity failure;
+        wait;
+    end process reset_rising_edge_collision_test_stimulus;
+
     clock_generation : process
     begin
         while simulation_done = '0' loop
@@ -1040,6 +1657,1202 @@ begin
             adapted_sequence_id => adapter_d_sequence_id,
             adapted_data        => adapter_d_data
         );
+
+    instrumentation_settle : process
+    begin
+        loop
+            wait until rising_edge(clk);
+            wait for 1 ns;
+            instrumentation_settle_toggle <= not instrumentation_settle_toggle;
+        end loop;
+    end process instrumentation_settle;
+
+    instrumentation_monitor : process
+        variable cycle_counter                 : natural := 0;
+        variable cycle_started                 : boolean := false;
+        variable previous_cycle                : natural := 0;
+        variable accepted_transaction_count    : natural := 0;
+        variable edge_transaction_index        : natural := 0;
+        variable transaction_record_count      : natural := 0;
+        variable replica_record_count          : natural := 0;
+        variable event_record_count            : natural := 0;
+        variable next_event_index              : natural := 0;
+        variable observation_count             : natural := 0;
+        variable next_fault_event_id           : natural := 0;
+        variable request_accept_event_count    : natural := 0;
+        variable transactions                  : transaction_buffer_t;
+        variable replica_records               : replica_record_matrix_t;
+        variable event_records                 : event_buffer_t;
+        variable event_signatures              : event_signature_buffer_t;
+        variable fault_lifecycle               : fault_lifecycle_buffer_t;
+        variable fault_episodes                : fault_episode_array_t :=
+            (others => EMPTY_FAULT_EPISODE);
+        variable transaction_fault_ids         : replica_fault_id_array_t :=
+            (others => 0);
+        variable isolation_cause_fault_ids     : replica_fault_id_array_t :=
+            (others => 0);
+        variable accepted_profiles             : fault_profile_array_t :=
+            (others => NORMAL_FAULT_PROFILE);
+        variable current_transaction           : transaction_record_t :=
+            EMPTY_TRANSACTION_RECORD;
+        variable current_transaction_open      : boolean := false;
+        variable current_transaction_slot      : natural := 0;
+        variable replica_rows_captured         : boolean := false;
+        variable post_edge_pending             : boolean := false;
+        variable post_edge_cycle               : natural := 0;
+        variable close_post_pending            : boolean := false;
+        variable pre_edge_mode                 : system_mode_t := MODE_INITIALISING;
+        variable pre_edge_active_mask          : std_logic_vector(3 downto 0) :=
+            (others => '0');
+        variable pre_edge_suspect_mask         : std_logic_vector(3 downto 0) :=
+            (others => '0');
+        variable pre_edge_isolated_mask        : std_logic_vector(3 downto 0) :=
+            (others => '0');
+        variable pre_edge_standby_ready        : std_logic := '0';
+        variable edge_profiles                : fault_profile_array_t :=
+            (others => NORMAL_FAULT_PROFILE);
+        variable observed_fault_ids            : replica_fault_id_array_t :=
+            (others => 0);
+        variable transition_fault_ids          : replica_fault_id_array_t :=
+            (others => 0);
+        variable working_event                 : instrumentation_event_t :=
+            EMPTY_INSTRUMENTATION_EVENT;
+        variable working_event_ids             : replica_fault_id_array_t :=
+            (others => 0);
+        variable created_observation_id        : natural := 0;
+        variable lane_fault_id                : natural := 0;
+        variable reset_event_cycle             : natural := 0;
+        variable pending_reset_cycle            : natural := 0;
+        variable pending_reset_time             : time := 0 ns;
+        variable pending_reset_phase            : instrumentation_edge_phase_t :=
+            EDGE_BETWEEN_EDGES;
+        variable pending_reset_fault_ids        : replica_fault_id_array_t :=
+            (others => 0);
+        variable pending_reset_fault_profiles   : fault_profile_array_t :=
+            (others => NORMAL_FAULT_PROFILE);
+        variable pending_reset_transaction_ids  : replica_fault_id_array_t :=
+            (others => 0);
+        variable pending_reset_termination      : boolean := false;
+        variable pending_reset_abort            : boolean := false;
+        variable pending_reset_transaction_index : natural := 0;
+        variable post_edge_state_last_event_index : natural := 0;
+        variable state_event_rows_start         : natural := 0;
+        variable state_event_rank               : natural := 0;
+        variable previous_state_event_rank      : natural := 0;
+        variable event_phase                   : instrumentation_edge_phase_t :=
+            EDGE_BETWEEN_EDGES;
+        variable last_falling_time             : time := 0 ns;
+        variable last_rising_time              : time := 0 ns;
+        variable falling_edge_seen             : boolean := false;
+        variable rising_edge_seen              : boolean := false;
+        variable monitor_finished              : boolean := false;
+        variable any_event_fault               : boolean := false;
+    begin
+        initialize_event(
+            working_event,
+            EVENT_RUN_START,
+            0,
+            0,
+            now,
+            EDGE_PRE_FIRST_RISING
+        );
+        emit_observation(
+            event_records,
+            event_record_count,
+            next_event_index,
+            event_signatures,
+            observation_count,
+            created_observation_id,
+            working_event,
+            working_event_ids,
+            true
+        );
+
+        while not monitor_finished loop
+            wait on clk, rst_n, instrumentation_settle_toggle, simulation_done;
+
+            if clk'event and falling_edge(clk) then
+                last_falling_time := now;
+                falling_edge_seen := true;
+            end if;
+
+            if rst_n'event then
+                if clk'event and rising_edge(clk) then
+                    if cycle_started then
+                        reset_event_cycle := cycle_counter + 1;
+                        event_phase := EDGE_PRE_RISING;
+                    else
+                        reset_event_cycle := 0;
+                        event_phase := EDGE_PRE_FIRST_RISING;
+                    end if;
+                elsif clk'event and falling_edge(clk) then
+                    reset_event_cycle := cycle_counter;
+                    event_phase := EDGE_FALLING;
+                elsif falling_edge_seen and now = last_falling_time then
+                    reset_event_cycle := cycle_counter;
+                    event_phase := EDGE_FALLING;
+                else
+                    reset_event_cycle := cycle_counter;
+                    event_phase := EDGE_BETWEEN_EDGES;
+                end if;
+
+                assert not (rising_edge_seen and now = last_rising_time)
+                    report "Reset must not change in the same simulation time as a rising edge"
+                    severity failure;
+
+                working_event_ids := (others => 0);
+                for replica_index in replica_index_t loop
+                    if fault_episodes(replica_index).active then
+                        working_event_ids(replica_index) :=
+                            fault_episodes(replica_index).event_id;
+                    end if;
+                end loop;
+
+                if rst_n = '0' then
+                    initialize_event(
+                        working_event,
+                        EVENT_RESET_ASSERTED,
+                        reset_event_cycle,
+                        0,
+                        now,
+                        event_phase
+                    );
+                else
+                    initialize_event(
+                        working_event,
+                        EVENT_RESET_DEASSERTED,
+                        reset_event_cycle,
+                        0,
+                        now,
+                        event_phase
+                    );
+                end if;
+                working_event.mode_before := system_mode;
+                working_event.mode_after := system_mode;
+                working_event.active_mask_before := active_replica_mask;
+                working_event.active_mask_after := active_replica_mask;
+                working_event.suspect_mask_before := suspect_replica_mask;
+                working_event.suspect_mask_after := suspect_replica_mask;
+                working_event.isolated_mask_before := isolated_replica_mask;
+                working_event.isolated_mask_after := isolated_replica_mask;
+                emit_observation(
+                    event_records,
+                    event_record_count,
+                    next_event_index,
+                    event_signatures,
+                    observation_count,
+                    created_observation_id,
+                    working_event,
+                    working_event_ids,
+                    false
+                );
+            end if;
+
+            if clk'event and rising_edge(clk) then
+                if cycle_started then
+                    previous_cycle := cycle_counter;
+                    cycle_counter := cycle_counter + 1;
+                    assert cycle_counter = previous_cycle + 1
+                        report "Instrumentation cycle counter is not monotonic"
+                        severity failure;
+                else
+                    cycle_counter := 0;
+                    previous_cycle := 0;
+                    cycle_started := true;
+                end if;
+                last_rising_time := now;
+                rising_edge_seen := true;
+                post_edge_pending := true;
+                post_edge_cycle := cycle_counter;
+                close_post_pending := false;
+
+                pre_edge_mode := system_mode;
+                pre_edge_active_mask := active_replica_mask;
+                pre_edge_suspect_mask := suspect_replica_mask;
+                pre_edge_isolated_mask := isolated_replica_mask;
+                pre_edge_standby_ready := standby_ready;
+                edge_transaction_index := 0;
+                if current_transaction_open then
+                    edge_transaction_index :=
+                        current_transaction.transaction_index;
+                end if;
+                assert not pending_reset_termination and not pending_reset_abort
+                    report "A pending reset record was not emitted before the next rising edge"
+                    severity failure;
+                pending_reset_termination := false;
+                pending_reset_abort := false;
+                pending_reset_fault_ids := (others => 0);
+                pending_reset_fault_profiles :=
+                    (others => NORMAL_FAULT_PROFILE);
+                pending_reset_transaction_ids := (others => 0);
+                pending_reset_transaction_index := 0;
+
+                if rst_n = '1' then
+                    if request_accept = '1' then
+                        assert sample_valid = '1' and sample_ready = '1'
+                            report "request_accept disagrees with pre-edge request inputs"
+                            severity failure;
+                        assert not current_transaction_open
+                            report "A second request was accepted while one was outstanding"
+                            severity failure;
+                        assert accepted_transaction_count <
+                               INSTRUMENTATION_MAX_TRANSACTIONS
+                            report "Instrumentation transaction buffer capacity exceeded"
+                            severity failure;
+                        assert replica_record_count + 4 <=
+                               INSTRUMENTATION_MAX_TRANSACTIONS * 4
+                            report "Instrumentation replica buffer capacity exceeded"
+                            severity failure;
+
+                        accepted_transaction_count :=
+                            accepted_transaction_count + 1;
+                        transaction_record_count :=
+                            transaction_record_count + 1;
+                        assert accepted_transaction_count =
+                               transaction_record_count
+                            report "Accepted request did not create exactly one transaction record"
+                            severity failure;
+                        current_transaction := EMPTY_TRANSACTION_RECORD;
+                        current_transaction.transaction_index :=
+                            accepted_transaction_count;
+                        current_transaction.accepted_cycle := cycle_counter;
+                        current_transaction.request_sequence_id := sample_sequence_id;
+                        current_transaction.accepted_sample := sample_data;
+                        current_transaction.golden_result_value :=
+                            golden_result(sample_data, CAL_OFFSET);
+                        current_transaction.terminal_status := TX_OPEN;
+                        current_transaction_slot := accepted_transaction_count;
+                        transactions(current_transaction_slot) :=
+                            current_transaction;
+                        current_transaction_open := true;
+                        edge_transaction_index :=
+                            current_transaction.transaction_index;
+                        replica_rows_captured := false;
+                        transaction_fault_ids := (others => 0);
+                        accepted_profiles := (others => NORMAL_FAULT_PROFILE);
+
+                        initialize_event(
+                            working_event,
+                            EVENT_REQUEST_ACCEPT,
+                            cycle_counter,
+                            accepted_transaction_count,
+                            now,
+                            EDGE_PRE_RISING
+                        );
+                        assert working_event.response_sequence_id = x"0000"
+                            report "REQUEST_ACCEPT must not carry a response sequence ID"
+                            severity failure;
+                        working_event_ids := (others => 0);
+                        emit_observation(
+                            event_records,
+                            event_record_count,
+                            next_event_index,
+                            event_signatures,
+                            observation_count,
+                            created_observation_id,
+                            working_event,
+                            working_event_ids,
+                            true
+                        );
+                        request_accept_event_count :=
+                            request_accept_event_count + 1;
+
+                        for replica_index in replica_index_t loop
+                            edge_profiles(replica_index) :=
+                                commanded_profile(replica_index);
+
+                            if fault_episodes(replica_index).active then
+                                if is_normal_profile(edge_profiles(replica_index)) then
+                                    lane_fault_id :=
+                                        fault_episodes(replica_index).event_id;
+                                    assert lane_fault_id > 0 and
+                                           fault_lifecycle(lane_fault_id).replica_index =
+                                               replica_index and
+                                           fault_lifecycle(lane_fault_id).activation_count = 1 and
+                                           fault_lifecycle(lane_fault_id).termination_count = 0
+                                        report "Invalid fault-event restoration lifecycle"
+                                        severity failure;
+
+                                    working_event_ids := (others => 0);
+                                    working_event_ids(replica_index) :=
+                                        lane_fault_id;
+                                    initialize_event(
+                                        working_event,
+                                        EVENT_FAULT_RESTORATION,
+                                        cycle_counter,
+                                        accepted_transaction_count,
+                                        now,
+                                        EDGE_PRE_RISING
+                                    );
+                                    working_event.replica_index := replica_index;
+                                    working_event.fault_profile :=
+                                        edge_profiles(replica_index);
+                                    emit_observation(
+                                        event_records,
+                                        event_record_count,
+                                        next_event_index,
+                                        event_signatures,
+                                        observation_count,
+                                        created_observation_id,
+                                        working_event,
+                                        working_event_ids,
+                                        false
+                                    );
+                                    fault_lifecycle(lane_fault_id).termination_count := 1;
+                                    fault_episodes(replica_index) :=
+                                        EMPTY_FAULT_EPISODE;
+                                else
+                                    assert same_profile(
+                                        edge_profiles(replica_index),
+                                        fault_episodes(replica_index).profile
+                                    )
+                                        report "Fault profile changed without normal-profile restoration"
+                                        severity failure;
+                                    transaction_fault_ids(replica_index) :=
+                                        fault_episodes(replica_index).event_id;
+                                end if;
+                            elsif not is_normal_profile(edge_profiles(replica_index)) then
+                                assert next_fault_event_id <
+                                       INSTRUMENTATION_MAX_EVENTS
+                                    report "Instrumentation fault-event ID capacity exceeded"
+                                    severity failure;
+                                next_fault_event_id := next_fault_event_id + 1;
+                                lane_fault_id := next_fault_event_id;
+                                fault_lifecycle(lane_fault_id).replica_index :=
+                                    replica_index;
+                                fault_lifecycle(lane_fault_id).activation_count := 1;
+                                fault_lifecycle(lane_fault_id).termination_count := 0;
+                                fault_episodes(replica_index).active := true;
+                                fault_episodes(replica_index).event_id := lane_fault_id;
+                                fault_episodes(replica_index).profile :=
+                                    edge_profiles(replica_index);
+                                transaction_fault_ids(replica_index) := lane_fault_id;
+
+                                working_event_ids := (others => 0);
+                                working_event_ids(replica_index) := lane_fault_id;
+                                initialize_event(
+                                    working_event,
+                                    EVENT_FAULT_ACTIVATION,
+                                    cycle_counter,
+                                    accepted_transaction_count,
+                                    now,
+                                    EDGE_PRE_RISING
+                                );
+                                working_event.replica_index := replica_index;
+                                working_event.fault_profile :=
+                                    edge_profiles(replica_index);
+                                emit_observation(
+                                    event_records,
+                                    event_record_count,
+                                    next_event_index,
+                                    event_signatures,
+                                    observation_count,
+                                    created_observation_id,
+                                    working_event,
+                                    working_event_ids,
+                                    false
+                                );
+                            end if;
+
+                            accepted_profiles(replica_index) :=
+                                edge_profiles(replica_index);
+                        end loop;
+                    end if;
+
+                    if response_valid = '1' and response_ready = '1' then
+                        assert current_transaction_open
+                            report "Response handshake occurred without an outstanding request"
+                            severity failure;
+                        assert current_transaction.response_produced
+                            report "Response handshake occurred before response production"
+                            severity failure;
+                        assert not current_transaction.response_handshake
+                            report "Duplicate response handshake observed"
+                            severity failure;
+
+                        initialize_event(
+                            working_event,
+                            EVENT_RESPONSE_HANDSHAKE,
+                            cycle_counter,
+                            current_transaction.transaction_index,
+                            now,
+                            EDGE_PRE_RISING
+                        );
+                        working_event.response_sequence_id :=
+                            current_transaction.response_sequence_id;
+                        emit_observation(
+                            event_records,
+                            event_record_count,
+                            next_event_index,
+                            event_signatures,
+                            observation_count,
+                            created_observation_id,
+                            working_event,
+                            transaction_fault_ids,
+                            false
+                        );
+
+                        current_transaction.response_handshake := true;
+                        current_transaction.response_handshake_cycle :=
+                            cycle_counter;
+                        current_transaction.response_handshake_observation_id :=
+                            created_observation_id;
+                        current_transaction.terminal_status :=
+                            TX_RESPONSE_HANDSHAKEN;
+                        transactions(current_transaction_slot) :=
+                            current_transaction;
+                        current_transaction_open := false;
+                    end if;
+
+                    if current_transaction_open and
+                       cycle_counter = current_transaction.accepted_cycle +
+                           LANE_RESPONSE_TIMEOUT_CYCLES then
+                        assert not current_transaction.close_observed
+                            report "Transaction close edge was observed more than once"
+                            severity failure;
+                        current_transaction.close_observed := true;
+                        current_transaction.close_cycle := cycle_counter;
+                        current_transaction.pre_close_mode := system_mode;
+                        current_transaction.pre_close_active_mask :=
+                            active_replica_mask;
+                        current_transaction.pre_close_suspect_mask :=
+                            suspect_replica_mask;
+                        current_transaction.pre_close_isolated_mask :=
+                            isolated_replica_mask;
+                        current_transaction.pre_close_standby_ready :=
+                            standby_ready;
+                        close_post_pending := true;
+                    end if;
+                else
+                    pending_reset_cycle := cycle_counter;
+                    pending_reset_time := now;
+                    pending_reset_phase := EDGE_PRE_RISING;
+                    for replica_index in replica_index_t loop
+                        if fault_episodes(replica_index).active then
+                            lane_fault_id :=
+                                fault_episodes(replica_index).event_id;
+                            assert lane_fault_id > 0 and
+                                   fault_lifecycle(lane_fault_id).replica_index =
+                                       replica_index and
+                                   fault_lifecycle(lane_fault_id).activation_count = 1 and
+                                   fault_lifecycle(lane_fault_id).termination_count = 0
+                                report "Invalid fault-event reset-termination lifecycle"
+                                severity failure;
+
+                            pending_reset_fault_ids(replica_index) :=
+                                lane_fault_id;
+                            pending_reset_fault_profiles(replica_index) :=
+                                fault_episodes(replica_index).profile;
+                            pending_reset_termination := true;
+                        end if;
+                    end loop;
+
+                    if current_transaction_open then
+                        pending_reset_abort := true;
+                        pending_reset_transaction_index :=
+                            current_transaction.transaction_index;
+                        pending_reset_transaction_ids :=
+                            transaction_fault_ids;
+                        current_transaction.reset_aborted := true;
+                        current_transaction.reset_abort_cycle := cycle_counter;
+                        if current_transaction.response_produced then
+                            current_transaction.terminal_status :=
+                                TX_RESET_ABORTED_AFTER_PRODUCTION;
+                        else
+                            current_transaction.terminal_status :=
+                                TX_RESET_ABORTED_BEFORE_PRODUCTION;
+                        end if;
+                        transactions(current_transaction_slot) :=
+                            current_transaction;
+                        current_transaction_open := false;
+                    end if;
+                end if;
+            end if;
+
+            if instrumentation_settle_toggle'event then
+                assert post_edge_pending and post_edge_cycle = cycle_counter
+                    report "Settled sample did not match a preceding rising edge"
+                    severity failure;
+
+                if close_post_pending then
+                    assert current_transaction.close_observed and
+                           current_transaction.close_cycle = post_edge_cycle
+                        report "Post-close state has no matching pre-close capture"
+                        severity failure;
+                    current_transaction.post_close_mode := system_mode;
+                    current_transaction.post_close_active_mask :=
+                        active_replica_mask;
+                    current_transaction.post_close_suspect_mask :=
+                        suspect_replica_mask;
+                    current_transaction.post_close_isolated_mask :=
+                        isolated_replica_mask;
+                    current_transaction.post_close_standby_ready :=
+                        standby_ready;
+                    current_transaction.post_close_captured := true;
+                    transactions(current_transaction_slot) :=
+                        current_transaction;
+                    close_post_pending := false;
+                end if;
+
+                if current_transaction_open then
+                    if not replica_rows_captured and
+                       current_transaction.accepted_cycle = post_edge_cycle then
+                        assert captured_sample_data =
+                                   current_transaction.accepted_sample and
+                               captured_sequence_id =
+                                   current_transaction.request_sequence_id
+                            report "Accepted request did not settle into captured request outputs"
+                            severity failure;
+                        for replica_index in replica_index_t loop
+                            replica_record_count := replica_record_count + 1;
+                            assert replica_record_count <=
+                                   INSTRUMENTATION_MAX_TRANSACTIONS * 4
+                                report "Instrumentation replica buffer capacity exceeded"
+                                severity failure;
+                            replica_records(
+                                current_transaction_slot,
+                                replica_index
+                            ) := EMPTY_REPLICA_RECORD;
+                            replica_records(
+                                current_transaction_slot,
+                                replica_index
+                            ).transaction_index :=
+                                current_transaction.transaction_index;
+                            replica_records(
+                                current_transaction_slot,
+                                replica_index
+                            ).request_sequence_id :=
+                                current_transaction.request_sequence_id;
+                            replica_records(
+                                current_transaction_slot,
+                                replica_index
+                            ).replica_index := replica_index;
+                            replica_records(
+                                current_transaction_slot,
+                                replica_index
+                            ).fault_event_id :=
+                                transaction_fault_ids(replica_index);
+                            replica_records(
+                                current_transaction_slot,
+                                replica_index
+                            ).commanded_profile :=
+                                accepted_profiles(replica_index);
+                            replica_records(
+                                current_transaction_slot,
+                                replica_index
+                            ).raw_record := raw_replica_sample(replica_index);
+                            replica_records(
+                                current_transaction_slot,
+                                replica_index
+                            ).adapted_record :=
+                                adapted_replica_sample(replica_index);
+                            replica_records(
+                                current_transaction_slot,
+                                replica_index
+                            ).record_sample_cycle := post_edge_cycle;
+
+                            if adapter_valid_for_lane(replica_index) = '1' then
+                                replica_records(
+                                    current_transaction_slot,
+                                    replica_index
+                                ).adapted_valid_asserted := true;
+                                replica_records(
+                                    current_transaction_slot,
+                                    replica_index
+                                ).adapted_valid_assert_cycle := post_edge_cycle;
+                                working_event_ids := (others => 0);
+                                working_event_ids(replica_index) :=
+                                    transaction_fault_ids(replica_index);
+                                initialize_event(
+                                    working_event,
+                                    EVENT_ADAPTED_VALID_ASSERT,
+                                    post_edge_cycle,
+                                    current_transaction.transaction_index,
+                                    now,
+                                    EDGE_POST_RISING_SETTLED
+                                );
+                                working_event.replica_index := replica_index;
+                                working_event.fault_profile :=
+                                    accepted_profiles(replica_index);
+                                emit_observation(
+                                    event_records,
+                                    event_record_count,
+                                    next_event_index,
+                                    event_signatures,
+                                    observation_count,
+                                    created_observation_id,
+                                    working_event,
+                                    working_event_ids,
+                                    false
+                                );
+                            end if;
+                        end loop;
+                        replica_rows_captured := true;
+                        assert replica_record_count =
+                               accepted_transaction_count * 4
+                            report "Each accepted request must have four B3 replica records"
+                            severity failure;
+                    elsif replica_rows_captured then
+                        for replica_index in replica_index_t loop
+                            if not replica_records(
+                                current_transaction_slot,
+                                replica_index
+                            ).adapted_valid_asserted and
+                               adapter_valid_for_lane(replica_index) = '1' then
+                                replica_records(
+                                    current_transaction_slot,
+                                    replica_index
+                                ).adapted_valid_asserted := true;
+                                replica_records(
+                                    current_transaction_slot,
+                                    replica_index
+                                ).adapted_valid_assert_cycle := post_edge_cycle;
+                                working_event_ids := (others => 0);
+                                working_event_ids(replica_index) :=
+                                    transaction_fault_ids(replica_index);
+                                initialize_event(
+                                    working_event,
+                                    EVENT_ADAPTED_VALID_ASSERT,
+                                    post_edge_cycle,
+                                    current_transaction.transaction_index,
+                                    now,
+                                    EDGE_POST_RISING_SETTLED
+                                );
+                                working_event.replica_index := replica_index;
+                                working_event.fault_profile :=
+                                    accepted_profiles(replica_index);
+                                emit_observation(
+                                    event_records,
+                                    event_record_count,
+                                    next_event_index,
+                                    event_signatures,
+                                    observation_count,
+                                    created_observation_id,
+                                    working_event,
+                                    working_event_ids,
+                                    false
+                                );
+                            end if;
+                        end loop;
+                    end if;
+
+                    if response_valid = '1' then
+                        if not current_transaction.response_produced then
+                            current_transaction.response_produced := true;
+                            current_transaction.response_production_cycle :=
+                                post_edge_cycle;
+                            current_transaction.response_sequence_id :=
+                                response_sequence_id;
+                            current_transaction.result_valid_value :=
+                                result_valid;
+                            current_transaction.result_data_value := result_data;
+                            current_transaction.result_quality_value :=
+                                result_quality;
+                            current_transaction.diagnostic_event_value :=
+                                diagnostic_event;
+                            current_transaction.outlier_id_valid_value :=
+                                outlier_id_valid_out;
+                            current_transaction.outlier_id_value := outlier_id_out;
+
+                            initialize_event(
+                                working_event,
+                                EVENT_RESPONSE_PRODUCTION,
+                                post_edge_cycle,
+                                current_transaction.transaction_index,
+                                now,
+                                EDGE_POST_RISING_SETTLED
+                            );
+                            working_event.response_sequence_id :=
+                                response_sequence_id;
+                            emit_observation(
+                                event_records,
+                                event_record_count,
+                                next_event_index,
+                                event_signatures,
+                                observation_count,
+                                created_observation_id,
+                                working_event,
+                                transaction_fault_ids,
+                                false
+                            );
+                            current_transaction.response_production_observation_id :=
+                                created_observation_id;
+
+                            if diagnostic_event = '1' then
+                                initialize_event(
+                                    working_event,
+                                    EVENT_DIAGNOSTIC,
+                                    post_edge_cycle,
+                                    current_transaction.transaction_index,
+                                    now,
+                                    EDGE_POST_RISING_SETTLED
+                                );
+                                working_event.response_sequence_id :=
+                                    response_sequence_id;
+                                emit_observation(
+                                    event_records,
+                                    event_record_count,
+                                    next_event_index,
+                                    event_signatures,
+                                    observation_count,
+                                    created_observation_id,
+                                    working_event,
+                                    transaction_fault_ids,
+                                    false
+                                );
+                            end if;
+
+                            if outlier_id_valid_out = '1' then
+                                initialize_event(
+                                    working_event,
+                                    EVENT_OUTLIER_REPORTED,
+                                    post_edge_cycle,
+                                    current_transaction.transaction_index,
+                                    now,
+                                    EDGE_POST_RISING_SETTLED
+                                );
+                                working_event.reported_outlier_id :=
+                                    outlier_id_out;
+                                working_event.response_sequence_id :=
+                                    response_sequence_id;
+                                emit_observation(
+                                    event_records,
+                                    event_record_count,
+                                    next_event_index,
+                                    event_signatures,
+                                    observation_count,
+                                    created_observation_id,
+                                    working_event,
+                                    transaction_fault_ids,
+                                    false
+                                );
+                            end if;
+                            transactions(current_transaction_slot) :=
+                                current_transaction;
+                        else
+                            assert response_sequence_id =
+                                       current_transaction.response_sequence_id and
+                                   result_valid =
+                                       current_transaction.result_valid_value and
+                                   result_data =
+                                       current_transaction.result_data_value and
+                                   result_quality =
+                                       current_transaction.result_quality_value and
+                                   diagnostic_event =
+                                       current_transaction.diagnostic_event_value and
+                                   outlier_id_valid_out =
+                                       current_transaction.outlier_id_valid_value and
+                                   outlier_id_out =
+                                       current_transaction.outlier_id_value
+                                report "Response record changed while held under backpressure"
+                                severity failure;
+                        end if;
+                    elsif current_transaction.response_produced then
+                        assert rst_n = '0'
+                            report "Produced response disappeared before handshake or reset"
+                            severity failure;
+                    end if;
+                end if;
+
+                transition_fault_ids := transaction_fault_ids;
+                for replica_index in replica_index_t loop
+                    if transition_fault_ids(replica_index) = 0 then
+                        transition_fault_ids(replica_index) :=
+                            isolation_cause_fault_ids(replica_index);
+                    end if;
+                    if transition_fault_ids(replica_index) = 0 and
+                       fault_episodes(replica_index).active then
+                        transition_fault_ids(replica_index) :=
+                            fault_episodes(replica_index).event_id;
+                    end if;
+                end loop;
+
+                state_event_rows_start := event_record_count;
+                for replica_index in replica_index_t loop
+                    if pre_edge_isolated_mask(replica_index) = '0' and
+                       isolated_replica_mask(replica_index) = '1' then
+                        isolation_cause_fault_ids(replica_index) :=
+                            transaction_fault_ids(replica_index);
+                        working_event_ids := (others => 0);
+                        working_event_ids(replica_index) :=
+                            transition_fault_ids(replica_index);
+                        initialize_event(
+                            working_event,
+                            EVENT_ISOLATION_TRANSITION,
+                            post_edge_cycle,
+                            edge_transaction_index,
+                            now,
+                            EDGE_POST_RISING_SETTLED
+                        );
+                        working_event.replica_index := replica_index;
+                        working_event.mode_before := pre_edge_mode;
+                        working_event.mode_after := system_mode;
+                        working_event.active_mask_before := pre_edge_active_mask;
+                        working_event.active_mask_after := active_replica_mask;
+                        working_event.suspect_mask_before := pre_edge_suspect_mask;
+                        working_event.suspect_mask_after := suspect_replica_mask;
+                        working_event.isolated_mask_before :=
+                            pre_edge_isolated_mask;
+                        working_event.isolated_mask_after :=
+                            isolated_replica_mask;
+                        emit_observation(
+                            event_records,
+                            event_record_count,
+                            next_event_index,
+                            event_signatures,
+                            observation_count,
+                            created_observation_id,
+                            working_event,
+                            working_event_ids,
+                            false
+                        );
+                    end if;
+                end loop;
+
+                if pre_edge_mode /= MODE_TRIPLEX_RECOVERED and
+                   system_mode = MODE_TRIPLEX_RECOVERED and
+                   active_replica_mask(3) = '1' and
+                   isolated_replica_mask /= "0000" then
+                    initialize_event(
+                        working_event,
+                        EVENT_PROMOTION_TRANSITION,
+                        post_edge_cycle,
+                        edge_transaction_index,
+                        now,
+                        EDGE_POST_RISING_SETTLED
+                    );
+                    working_event.mode_before := pre_edge_mode;
+                    working_event.mode_after := system_mode;
+                    working_event.active_mask_before := pre_edge_active_mask;
+                    working_event.active_mask_after := active_replica_mask;
+                    working_event.suspect_mask_before := pre_edge_suspect_mask;
+                    working_event.suspect_mask_after := suspect_replica_mask;
+                    working_event.isolated_mask_before := pre_edge_isolated_mask;
+                    working_event.isolated_mask_after := isolated_replica_mask;
+                    emit_observation(
+                        event_records,
+                        event_record_count,
+                        next_event_index,
+                        event_signatures,
+                        observation_count,
+                        created_observation_id,
+                        working_event,
+                        transition_fault_ids,
+                        false
+                    );
+                end if;
+
+                if pre_edge_mode /= system_mode then
+                    initialize_event(
+                        working_event,
+                        EVENT_MODE_TRANSITION,
+                        post_edge_cycle,
+                        edge_transaction_index,
+                        now,
+                        EDGE_POST_RISING_SETTLED
+                    );
+                    working_event.mode_before := pre_edge_mode;
+                    working_event.mode_after := system_mode;
+                    working_event.active_mask_before := pre_edge_active_mask;
+                    working_event.active_mask_after := active_replica_mask;
+                    working_event.suspect_mask_before := pre_edge_suspect_mask;
+                    working_event.suspect_mask_after := suspect_replica_mask;
+                    working_event.isolated_mask_before := pre_edge_isolated_mask;
+                    working_event.isolated_mask_after := isolated_replica_mask;
+                    emit_observation(
+                        event_records,
+                        event_record_count,
+                        next_event_index,
+                        event_signatures,
+                        observation_count,
+                        created_observation_id,
+                        working_event,
+                        transition_fault_ids,
+                        false
+                    );
+                end if;
+
+                previous_state_event_rank := 0;
+                for event_index in state_event_rows_start + 1 to
+                                   event_record_count loop
+                    state_event_rank := 0;
+                    case event_records(event_index).event_kind is
+                        when EVENT_ISOLATION_TRANSITION =>
+                            state_event_rank := 1;
+                        when EVENT_PROMOTION_TRANSITION =>
+                            state_event_rank := 2;
+                        when EVENT_MODE_TRANSITION =>
+                            state_event_rank := 3;
+                        when others =>
+                            null;
+                    end case;
+                    if state_event_rank /= 0 then
+                        assert state_event_rank >= previous_state_event_rank
+                            report "Post-edge state events are out of schema order"
+                            severity failure;
+                        assert event_records(event_index).cycle_index =
+                                   post_edge_cycle and
+                               event_records(event_index).transaction_index =
+                                   edge_transaction_index and
+                               event_records(event_index).edge_phase =
+                                   EDGE_POST_RISING_SETTLED
+                            report "Post-edge state event has an invalid edge association"
+                            severity failure;
+                        previous_state_event_rank := state_event_rank;
+                    end if;
+                end loop;
+                post_edge_state_last_event_index := event_record_count;
+
+                if pending_reset_termination then
+                    for replica_index in replica_index_t loop
+                        lane_fault_id :=
+                            pending_reset_fault_ids(replica_index);
+                        if lane_fault_id /= 0 then
+                            assert fault_lifecycle(lane_fault_id).replica_index =
+                                       replica_index and
+                                   fault_lifecycle(lane_fault_id).activation_count = 1 and
+                                   fault_lifecycle(lane_fault_id).termination_count = 0
+                                report "Invalid deferred fault-event reset termination"
+                                severity failure;
+                            working_event_ids := (others => 0);
+                            working_event_ids(replica_index) := lane_fault_id;
+                            initialize_event(
+                                working_event,
+                                EVENT_FAULT_RESET_TERMINATION,
+                                pending_reset_cycle,
+                                0,
+                                pending_reset_time,
+                                pending_reset_phase
+                            );
+                            working_event.replica_index := replica_index;
+                            working_event.fault_profile :=
+                                pending_reset_fault_profiles(replica_index);
+                            state_event_rows_start := event_record_count;
+                            emit_observation(
+                                event_records,
+                                event_record_count,
+                                next_event_index,
+                                event_signatures,
+                                observation_count,
+                                created_observation_id,
+                                working_event,
+                                working_event_ids,
+                                false
+                            );
+                            for event_index in state_event_rows_start + 1 to
+                                               event_record_count loop
+                                assert event_index >
+                                           post_edge_state_last_event_index and
+                                       event_records(event_index).event_kind =
+                                           EVENT_FAULT_RESET_TERMINATION and
+                                       event_records(event_index).fault_event_id =
+                                           lane_fault_id and
+                                       event_records(event_index).cycle_index =
+                                           pending_reset_cycle and
+                                       event_records(event_index).simulation_time =
+                                           pending_reset_time and
+                                       event_records(event_index).edge_phase =
+                                           pending_reset_phase
+                                    report "Deferred fault termination lost its reset-edge identity"
+                                    severity failure;
+                            end loop;
+                            fault_lifecycle(lane_fault_id).termination_count := 1;
+                            fault_episodes(replica_index) :=
+                                EMPTY_FAULT_EPISODE;
+                        end if;
+                    end loop;
+                end if;
+
+                if pending_reset_abort then
+                    state_event_rows_start := event_record_count;
+                    initialize_event(
+                        working_event,
+                        EVENT_RESET_ABORT,
+                        pending_reset_cycle,
+                        pending_reset_transaction_index,
+                        pending_reset_time,
+                        pending_reset_phase
+                    );
+                    emit_observation(
+                        event_records,
+                        event_record_count,
+                        next_event_index,
+                        event_signatures,
+                        observation_count,
+                        created_observation_id,
+                        working_event,
+                        pending_reset_transaction_ids,
+                        false
+                    );
+                    for event_index in state_event_rows_start + 1 to
+                                       event_record_count loop
+                        assert event_index >
+                                   post_edge_state_last_event_index and
+                               event_records(event_index).event_kind =
+                                   EVENT_RESET_ABORT and
+                               event_records(event_index).transaction_index =
+                                   pending_reset_transaction_index and
+                               event_records(event_index).cycle_index =
+                                   pending_reset_cycle and
+                               event_records(event_index).simulation_time =
+                                   pending_reset_time and
+                               event_records(event_index).edge_phase =
+                                   pending_reset_phase
+                            report "Deferred reset abort lost its reset-edge identity"
+                            severity failure;
+                    end loop;
+                end if;
+
+                pending_reset_termination := false;
+                pending_reset_abort := false;
+                pending_reset_fault_ids := (others => 0);
+                pending_reset_transaction_ids := (others => 0);
+                pending_reset_transaction_index := 0;
+
+                if rst_n = '0' then
+                    isolation_cause_fault_ids := (others => 0);
+                end if;
+
+                if current_transaction_open then
+                    transactions(current_transaction_slot) :=
+                        current_transaction;
+                end if;
+                post_edge_pending := false;
+            end if;
+
+            if simulation_done'event and simulation_done = '1' then
+                if current_transaction_open then
+                    if current_transaction.response_produced then
+                        current_transaction.terminal_status :=
+                            TX_PRODUCED_UNCONSUMED_AT_RUN_END;
+                    else
+                        current_transaction.terminal_status :=
+                            TX_NO_RESPONSE_AT_RUN_END;
+                    end if;
+                    transactions(current_transaction_slot) :=
+                        current_transaction;
+                    current_transaction_open := false;
+                end if;
+
+                working_event_ids := (others => 0);
+                any_event_fault := false;
+                for replica_index in replica_index_t loop
+                    if fault_episodes(replica_index).active then
+                        working_event_ids(replica_index) :=
+                            fault_episodes(replica_index).event_id;
+                        any_event_fault := true;
+                    end if;
+                end loop;
+                initialize_event(
+                    working_event,
+                    EVENT_RUN_END,
+                    cycle_counter,
+                    0,
+                    now,
+                    EDGE_BETWEEN_EDGES
+                );
+                emit_observation(
+                    event_records,
+                    event_record_count,
+                    next_event_index,
+                    event_signatures,
+                    observation_count,
+                    created_observation_id,
+                    working_event,
+                    working_event_ids,
+                    not any_event_fault
+                );
+
+                assert transaction_record_count =
+                       accepted_transaction_count and
+                       request_accept_event_count =
+                       accepted_transaction_count
+                    report "Accepted request, transaction, and REQUEST_ACCEPT counts differ"
+                    severity failure;
+                assert replica_record_count =
+                       accepted_transaction_count * 4
+                    report "Replica record count does not equal four per accepted B3 request"
+                    severity failure;
+                assert event_record_count <= INSTRUMENTATION_MAX_EVENTS
+                    report "Instrumentation event buffer capacity exceeded"
+                    severity failure;
+
+                for transaction_index in 1 to transaction_record_count loop
+                    assert transactions(transaction_index).transaction_index =
+                           transaction_index
+                        report "Stored transaction index is not monotonic"
+                        severity failure;
+                    assert transactions(transaction_index).terminal_status /=
+                           TX_OPEN
+                        report "A transaction buffer entry was not finalized"
+                        severity failure;
+                    if transactions(transaction_index).close_observed then
+                        assert transactions(transaction_index).close_cycle =
+                                   transactions(transaction_index).accepted_cycle +
+                                       LANE_RESPONSE_TIMEOUT_CYCLES and
+                               transactions(transaction_index).post_close_captured
+                            report "Pre-close and post-close state capture is incomplete"
+                            severity failure;
+                    end if;
+                    for replica_index in replica_index_t loop
+                        assert replica_records(
+                                   transaction_index,
+                                   replica_index
+                               ).transaction_index = transaction_index and
+                               replica_records(
+                                   transaction_index,
+                                   replica_index
+                               ).replica_index = replica_index
+                            report "Replica buffer is missing or misindexed"
+                            severity failure;
+                    end loop;
+                end loop;
+
+                for event_index in 1 to event_record_count loop
+                    assert event_records(event_index).event_index = event_index and
+                           event_records(event_index).observation_id > 0 and
+                           event_records(event_index).observation_id <=
+                               observation_count
+                        report "Event row index or observation ID is invalid"
+                        severity failure;
+                    assert event_signatures(
+                               event_records(event_index).observation_id
+                           ).assigned and
+                           event_records(event_index).event_kind =
+                               event_signatures(
+                                   event_records(event_index).observation_id
+                               ).event_kind and
+                           event_records(event_index).cycle_index =
+                               event_signatures(
+                                   event_records(event_index).observation_id
+                               ).cycle_index and
+                           event_records(event_index).transaction_index =
+                               event_signatures(
+                                   event_records(event_index).observation_id
+                               ).transaction_index and
+                           event_records(event_index).simulation_time =
+                               event_signatures(
+                                   event_records(event_index).observation_id
+                               ).simulation_time and
+                           event_records(event_index).edge_phase =
+                               event_signatures(
+                                   event_records(event_index).observation_id
+                               ).edge_phase
+                        report "Association rows do not share one observation signature"
+                        severity failure;
+                end loop;
+
+                for fault_event_id in 1 to next_fault_event_id loop
+                    assert fault_lifecycle(fault_event_id).activation_count = 1 and
+                           fault_lifecycle(fault_event_id).termination_count <= 1
+                        report "Fault event activation or termination count is invalid"
+                        severity failure;
+                end loop;
+                monitor_finished := true;
+            end if;
+        end loop;
+        wait;
+    end process instrumentation_monitor;
 
     stimulus : process
         variable mode_ready           : boolean;
@@ -1391,6 +3204,11 @@ begin
         data_xor_mask_c <= x"0000";
         sequence_xor_mask_c <= x"0000";
         delay_cycles_c <= 0;
+        fault_enable_d <= '0';
+        fault_type_d <= "00";
+        data_xor_mask_d <= x"0000";
+        sequence_xor_mask_d <= x"0000";
+        delay_cycles_d <= 0;
         wait for 1 ns;
         assert fault_enable_a = '0' and fault_type_a = "00" and
                data_xor_mask_a = x"0000" and sequence_xor_mask_a = x"0000" and
@@ -1401,6 +3219,9 @@ begin
                fault_enable_c = '0' and fault_type_c = "00" and
                data_xor_mask_c = x"0000" and sequence_xor_mask_c = x"0000" and
                delay_cycles_c = 0 and
+               fault_enable_d = '0' and fault_type_d = "00" and
+               data_xor_mask_d = x"0000" and sequence_xor_mask_d = x"0000" and
+               delay_cycles_d = 0 and
                response_valid = '0' and
                sample_ready = '1' and
                system_mode = MODE_TRIPLEX_NOMINAL and
@@ -1416,6 +3237,54 @@ begin
         assert MISMATCH_PERSISTENCE >= 2
             report "Phase 3.4.3.6-A integration tests require MISMATCH_PERSISTENCE >= 2"
             severity failure;
+
+        submit_initial_profile_and_wait(
+            "clean transaction restoring after all-different",
+            x"2469",
+            x"4C02",
+            '0',
+            "00",
+            x"0000",
+            x"0000",
+            0,
+            false,
+            sample_data,
+            sample_sequence_id,
+            sample_valid,
+            fault_enable_a,
+            fault_type_a,
+            data_xor_mask_a,
+            sequence_xor_mask_a,
+            delay_cycles_a
+        );
+        assert fault_enable_a = '0' and fault_type_a = "00" and
+               data_xor_mask_a = x"0000" and
+               sequence_xor_mask_a = x"0000" and delay_cycles_a = 0 and
+               fault_enable_b = '0' and fault_type_b = "00" and
+               data_xor_mask_b = x"0000" and
+               sequence_xor_mask_b = x"0000" and delay_cycles_b = 0 and
+               fault_enable_c = '0' and fault_type_c = "00" and
+               data_xor_mask_c = x"0000" and
+               sequence_xor_mask_c = x"0000" and delay_cycles_c = 0 and
+               fault_enable_d = '0' and fault_type_d = "00" and
+               data_xor_mask_d = x"0000" and
+               sequence_xor_mask_d = x"0000" and delay_cycles_d = 0
+            report "normal adapter profiles changed during the restoration transaction"
+            severity error;
+        check_response(
+            "clean transaction restoring after all-different",
+            x"4C02",
+            golden_result(x"2469", CAL_OFFSET),
+            RESULT_QUALITY_NOMINAL,
+            '0',
+            '0',
+            REPLICA_A_ID,
+            MODE_TRIPLEX_NOMINAL,
+            "0111",
+            "0000",
+            "0000"
+        );
+        consume_response(response_ready);
 
         submit_initial_profile_and_wait(
             "initial triplex delayed A record",
@@ -2320,6 +4189,44 @@ begin
 
         persistent_sequence_id :=
             persistent_sequence_id + to_unsigned(1, persistent_sequence_id'length);
+        submit_duplex_and_wait_for_response(
+            "clean B restoration after missing active B",
+            x"7250",
+            std_logic_vector(persistent_sequence_id),
+            false,
+            true,
+            false,
+            sample_data,
+            sample_sequence_id,
+            sample_valid,
+            fault_enable_b,
+            fault_type_b,
+            data_xor_mask_b,
+            sequence_xor_mask_b,
+            delay_cycles_b,
+            fault_enable_d,
+            fault_type_d,
+            data_xor_mask_d,
+            sequence_xor_mask_d,
+            delay_cycles_d
+        );
+        check_response(
+            "clean B restoration after missing active B",
+            std_logic_vector(persistent_sequence_id),
+            golden_result(x"7250", CAL_OFFSET),
+            RESULT_QUALITY_DEGRADED,
+            '0',
+            '0',
+            "00",
+            MODE_SPARE_QUALIFYING,
+            "0110",
+            "0000",
+            "0001"
+        );
+        consume_response(response_ready);
+
+        persistent_sequence_id :=
+            persistent_sequence_id + to_unsigned(1, persistent_sequence_id'length);
         submit_b_profile_and_wait(
             "degraded stale active B sequence",
             x"7300",
@@ -3096,6 +5003,46 @@ begin
         persistent_sequence_id :=
             persistent_sequence_id + to_unsigned(1, persistent_sequence_id'length);
         submit_b_profile_and_wait(
+            "clean B restoration after recovered missing B",
+            x"F150",
+            std_logic_vector(persistent_sequence_id),
+            '0',
+            "00",
+            x"0000",
+            x"0000",
+            0,
+            sample_data,
+            sample_sequence_id,
+            sample_valid,
+            fault_enable_b,
+            fault_type_b,
+            data_xor_mask_b,
+            sequence_xor_mask_b,
+            delay_cycles_b,
+            fault_enable_d,
+            fault_type_d,
+            data_xor_mask_d,
+            sequence_xor_mask_d,
+            delay_cycles_d
+        );
+        check_response(
+            "clean B restoration after recovered missing B",
+            std_logic_vector(persistent_sequence_id),
+            golden_result(x"F150", CAL_OFFSET),
+            RESULT_QUALITY_NOMINAL,
+            '0',
+            '0',
+            "00",
+            MODE_TRIPLEX_RECOVERED,
+            "1110",
+            "0000",
+            "0001"
+        );
+        consume_response(response_ready);
+
+        persistent_sequence_id :=
+            persistent_sequence_id + to_unsigned(1, persistent_sequence_id'length);
+        submit_b_profile_and_wait(
             "recovered stale B sequence with C/D agreement",
             x"F200",
             std_logic_vector(persistent_sequence_id),
@@ -3139,6 +5086,46 @@ begin
                adapter_d_data = golden_result(x"F200", CAL_OFFSET)
             report "recovered stale-B case did not select the current C/D pair"
             severity error;
+        consume_response(response_ready);
+
+        persistent_sequence_id :=
+            persistent_sequence_id + to_unsigned(1, persistent_sequence_id'length);
+        submit_b_profile_and_wait(
+            "clean B restoration after recovered stale B",
+            x"F250",
+            std_logic_vector(persistent_sequence_id),
+            '0',
+            "00",
+            x"0000",
+            x"0000",
+            0,
+            sample_data,
+            sample_sequence_id,
+            sample_valid,
+            fault_enable_b,
+            fault_type_b,
+            data_xor_mask_b,
+            sequence_xor_mask_b,
+            delay_cycles_b,
+            fault_enable_d,
+            fault_type_d,
+            data_xor_mask_d,
+            sequence_xor_mask_d,
+            delay_cycles_d
+        );
+        check_response(
+            "clean B restoration after recovered stale B",
+            std_logic_vector(persistent_sequence_id),
+            golden_result(x"F250", CAL_OFFSET),
+            RESULT_QUALITY_NOMINAL,
+            '0',
+            '0',
+            "00",
+            MODE_TRIPLEX_RECOVERED,
+            "1110",
+            "0000",
+            "0001"
+        );
         consume_response(response_ready);
 
         wait until falling_edge(clk);
