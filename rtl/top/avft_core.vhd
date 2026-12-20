@@ -61,6 +61,12 @@ architecture structural of avft_core is
     signal transaction_close   : std_logic;
     signal captured_sequence_id_internal : std_logic_vector(15 downto 0);
 
+    -- Shared transaction-scoped validity for the voter and future standby qualifier.
+    signal replica_a_valid_for_consumers : std_logic;
+    signal replica_b_valid_for_consumers : std_logic;
+    signal replica_c_valid_for_consumers : std_logic;
+    signal replica_d_valid_for_consumers : std_logic;
+
     -- Future Management Unit connections: active replica mask and agreement mask.
     signal active_replica_mask_internal : std_logic_vector(3 downto 0);
     signal agreement_mask_internal      : std_logic_vector(3 downto 0);
@@ -78,6 +84,11 @@ architecture structural of avft_core is
     signal response_valid_from_supervisor : std_logic;
 begin
     captured_sequence_id <= captured_sequence_id_internal;
+
+    replica_a_valid_for_consumers <= transaction_pending and replica_a_valid;
+    replica_b_valid_for_consumers <= transaction_pending and replica_b_valid;
+    replica_c_valid_for_consumers <= transaction_pending and replica_c_valid;
+    replica_d_valid_for_consumers <= transaction_pending and replica_d_valid;
 
     transaction_controller_instance : entity work.transaction_controller
         generic map (
@@ -103,16 +114,16 @@ begin
         port map (
             expected_sequence_id        => captured_sequence_id_internal,
             active_replica_mask         => active_replica_mask_internal,
-            replica_a_valid             => replica_a_valid,
+            replica_a_valid             => replica_a_valid_for_consumers,
             replica_a_sequence_id       => replica_a_sequence_id,
             replica_a_data              => replica_a_data,
-            replica_b_valid             => replica_b_valid,
+            replica_b_valid             => replica_b_valid_for_consumers,
             replica_b_sequence_id       => replica_b_sequence_id,
             replica_b_data              => replica_b_data,
-            replica_c_valid             => replica_c_valid,
+            replica_c_valid             => replica_c_valid_for_consumers,
             replica_c_sequence_id       => replica_c_sequence_id,
             replica_c_data              => replica_c_data,
-            replica_d_valid             => replica_d_valid,
+            replica_d_valid             => replica_d_valid_for_consumers,
             replica_d_sequence_id       => replica_d_sequence_id,
             replica_d_data              => replica_d_data,
             selected_result_valid       => selected_result_valid_internal,
