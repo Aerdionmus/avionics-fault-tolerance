@@ -197,6 +197,61 @@ architecture test of tb_avft_core is
             severity error;
     end procedure check_invalid_response;
 
+    procedure check_reset_public_state(scenario_name : in string) is
+    begin
+        assert response_valid = '0' and
+               response_sequence_id = x"0000" and
+               result_valid = '0' and
+               result_data = x"0000" and
+               result_quality = RESULT_QUALITY_NOMINAL
+            report scenario_name & ": response fields did not reset"
+            severity error;
+        assert diagnostic_event = '0' and
+               outlier_id_valid_out = '0' and
+               outlier_id_out = "00"
+            report scenario_name & ": diagnostic outputs did not reset"
+            severity error;
+        assert captured_sample_data = x"0000" and
+               captured_sequence_id = x"0000"
+            report scenario_name & ": captured request fields did not reset"
+            severity error;
+        assert system_mode = MODE_INITIALISING and
+               active_replica_mask = "0111" and
+               suspect_replica_mask = "0000" and
+               isolated_replica_mask = "0000" and
+               standby_ready = '0' and
+               sample_ready = '0'
+            report scenario_name & ": system status did not reset"
+            severity error;
+    end procedure check_reset_public_state;
+
+    procedure wait_for_nominal_after_reset(scenario_name : in string) is
+        variable mode_ready : boolean;
+    begin
+        mode_ready := false;
+        for reset_wait_cycle in 1 to 5 loop
+            wait until rising_edge(clk);
+            wait for 1 ns;
+            assert response_valid = '0' and
+                   response_sequence_id = x"0000" and
+                   result_valid = '0' and
+                   result_data = x"0000" and
+                   result_quality = RESULT_QUALITY_NOMINAL and
+                   diagnostic_event = '0' and
+                   outlier_id_valid_out = '0' and
+                   outlier_id_out = "00"
+                report scenario_name & ": a pre-reset response reappeared"
+                severity error;
+            if system_mode = MODE_TRIPLEX_NOMINAL and sample_ready = '1' then
+                mode_ready := true;
+                exit;
+            end if;
+        end loop;
+        assert mode_ready
+            report scenario_name & ": mode or producer readiness did not recover"
+            severity error;
+    end procedure wait_for_nominal_after_reset;
+
     procedure wait_qualification_idle_gap is
     begin
         for idle_cycle in 1 to 2 loop
@@ -2343,7 +2398,281 @@ begin
         );
         consume_response(response_ready);
 
-        report "AVFT CORE PHASE 1 AND 3.4.3.2-3.4.3.6-A INTEGRATION TESTS PASSED"
+        -- Phase 3.4.3.6-B, Test 1: reset discards an incomplete collection.
+        wait until falling_edge(clk);
+        assert system_mode = MODE_TRIPLEX_RECOVERED and
+               active_replica_mask = "1110" and
+               suspect_replica_mask = "0000" and
+               isolated_replica_mask = "0001" and
+               response_valid = '0' and
+               sample_ready = '1'
+            report "collection-reset test did not begin from an idle recovered state"
+            severity error;
+        sample_valid <= '0';
+        response_ready <= '0';
+        fault_enable_a <= '0';
+        fault_type_a <= "00";
+        data_xor_mask_a <= (others => '0');
+        sequence_xor_mask_a <= (others => '0');
+        delay_cycles_a <= 0;
+        fault_enable_b <= '0';
+        fault_type_b <= "00";
+        data_xor_mask_b <= (others => '0');
+        sequence_xor_mask_b <= (others => '0');
+        delay_cycles_b <= 0;
+        fault_enable_c <= '0';
+        fault_type_c <= "00";
+        data_xor_mask_c <= (others => '0');
+        sequence_xor_mask_c <= (others => '0');
+        delay_cycles_c <= 0;
+        fault_enable_d <= '0';
+        fault_type_d <= "00";
+        data_xor_mask_d <= (others => '0');
+        sequence_xor_mask_d <= (others => '0');
+        delay_cycles_d <= 0;
+        wait for 1 ns;
+        assert sample_valid = '0' and response_ready = '0' and
+               fault_enable_a = '0' and fault_type_a = "00" and
+               data_xor_mask_a = x"0000" and sequence_xor_mask_a = x"0000" and
+               delay_cycles_a = 0 and
+               fault_enable_b = '0' and fault_type_b = "00" and
+               data_xor_mask_b = x"0000" and sequence_xor_mask_b = x"0000" and
+               delay_cycles_b = 0 and
+               fault_enable_c = '0' and fault_type_c = "00" and
+               data_xor_mask_c = x"0000" and sequence_xor_mask_c = x"0000" and
+               delay_cycles_c = 0 and
+               fault_enable_d = '0' and fault_type_d = "00" and
+               data_xor_mask_d = x"0000" and sequence_xor_mask_d = x"0000" and
+               delay_cycles_d = 0
+            report "reset scenarios were not configured with normal adapter profiles"
+            severity error;
+
+        wait until falling_edge(clk);
+        assert sample_ready = '1' and response_valid = '0' and sample_valid = '0'
+            report "collection-reset request could not be submitted"
+            severity error;
+        sample_data <= x"2C00";
+        sample_sequence_id <= x"6B01";
+        sample_valid <= '1';
+        wait until rising_edge(clk);
+        wait for 1 ns;
+        assert captured_sample_data = x"2C00" and
+               captured_sequence_id = x"6B01" and
+               sample_ready = '0'
+            report "collection-reset request was not accepted"
+            severity error;
+        sample_valid <= '0';
+
+        wait until falling_edge(clk);
+        rst_n <= '0';
+        wait until rising_edge(clk);
+        wait for 1 ns;
+        assert sample_valid = '0'
+            report "sample_valid was not low during collection reset"
+            severity error;
+        check_reset_public_state("reset during transaction collection");
+
+        wait until falling_edge(clk);
+        rst_n <= '1';
+        wait_for_nominal_after_reset("collection-reset recovery");
+        assert sample_valid = '0' and response_valid = '0'
+            report "discarded collection produced a response after reset release"
+            severity error;
+
+        submit_and_wait_for_response(
+            "fresh nominal request after collection reset",
+            x"2D00",
+            x"6B02",
+            false,
+            sample_data,
+            sample_sequence_id,
+            sample_valid,
+            fault_enable_a,
+            fault_type_a,
+            data_xor_mask_a,
+            sequence_xor_mask_a,
+            delay_cycles_a
+        );
+        check_response(
+            "fresh nominal request after collection reset",
+            x"6B02",
+            golden_result(x"2D00", CAL_OFFSET),
+            RESULT_QUALITY_NOMINAL,
+            '0',
+            '0',
+            "00",
+            MODE_TRIPLEX_NOMINAL,
+            "0111",
+            "0000",
+            "0000"
+        );
+        consume_response(response_ready);
+
+        -- Phase 3.4.3.6-B, Test 2: reset clears a held response.
+        wait until falling_edge(clk);
+        assert system_mode = MODE_TRIPLEX_NOMINAL and
+               active_replica_mask = "0111" and
+               suspect_replica_mask = "0000" and
+               isolated_replica_mask = "0000" and
+               response_valid = '0' and
+               sample_ready = '1'
+            report "held-response reset test did not begin from clean nominal state"
+            severity error;
+        sample_valid <= '0';
+        response_ready <= '0';
+        fault_enable_a <= '0';
+        fault_type_a <= "00";
+        data_xor_mask_a <= (others => '0');
+        sequence_xor_mask_a <= (others => '0');
+        delay_cycles_a <= 0;
+        fault_enable_b <= '0';
+        fault_type_b <= "00";
+        data_xor_mask_b <= (others => '0');
+        sequence_xor_mask_b <= (others => '0');
+        delay_cycles_b <= 0;
+        fault_enable_c <= '0';
+        fault_type_c <= "00";
+        data_xor_mask_c <= (others => '0');
+        sequence_xor_mask_c <= (others => '0');
+        delay_cycles_c <= 0;
+        fault_enable_d <= '0';
+        fault_type_d <= "00";
+        data_xor_mask_d <= (others => '0');
+        sequence_xor_mask_d <= (others => '0');
+        delay_cycles_d <= 0;
+        wait for 1 ns;
+        assert sample_valid = '0' and response_ready = '0' and
+               fault_enable_a = '0' and fault_type_a = "00" and
+               data_xor_mask_a = x"0000" and sequence_xor_mask_a = x"0000" and
+               delay_cycles_a = 0 and
+               fault_enable_b = '0' and fault_type_b = "00" and
+               data_xor_mask_b = x"0000" and sequence_xor_mask_b = x"0000" and
+               delay_cycles_b = 0 and
+               fault_enable_c = '0' and fault_type_c = "00" and
+               data_xor_mask_c = x"0000" and sequence_xor_mask_c = x"0000" and
+               delay_cycles_c = 0 and
+               fault_enable_d = '0' and fault_type_d = "00" and
+               data_xor_mask_d = x"0000" and sequence_xor_mask_d = x"0000" and
+               delay_cycles_d = 0
+            report "held-response reset adapters were not configured normally"
+            severity error;
+
+        submit_and_wait_for_response(
+            "held response before synchronous reset",
+            x"2E00",
+            x"6B03",
+            false,
+            sample_data,
+            sample_sequence_id,
+            sample_valid,
+            fault_enable_a,
+            fault_type_a,
+            data_xor_mask_a,
+            sequence_xor_mask_a,
+            delay_cycles_a
+        );
+        check_response(
+            "held response before synchronous reset",
+            x"6B03",
+            golden_result(x"2E00", CAL_OFFSET),
+            RESULT_QUALITY_NOMINAL,
+            '0',
+            '0',
+            "00",
+            MODE_TRIPLEX_NOMINAL,
+            "0111",
+            "0000",
+            "0000"
+        );
+        saved_sequence_id := response_sequence_id;
+        saved_result_valid := result_valid;
+        saved_result_data := result_data;
+        saved_result_quality := result_quality;
+        saved_diagnostic := diagnostic_event;
+        saved_outlier_valid := outlier_id_valid_out;
+        saved_outlier_id := outlier_id_out;
+        wait until rising_edge(clk);
+        wait for 1 ns;
+        assert response_valid = '1' and response_ready = '0' and
+               response_sequence_id = saved_sequence_id and
+               result_valid = saved_result_valid and
+               result_data = saved_result_data and
+               result_quality = saved_result_quality and
+               diagnostic_event = saved_diagnostic and
+               outlier_id_valid_out = saved_outlier_valid and
+               outlier_id_out = saved_outlier_id
+            report "response changed while held before reset"
+            severity error;
+
+        wait until falling_edge(clk);
+        rst_n <= '0';
+        wait until rising_edge(clk);
+        wait for 1 ns;
+        check_reset_public_state("reset while response held under backpressure");
+
+        wait until falling_edge(clk);
+        rst_n <= '1';
+        wait_for_nominal_after_reset("held-response reset recovery");
+        for reset_idle_cycle in 1 to 3 loop
+            wait until rising_edge(clk);
+            wait for 1 ns;
+            assert response_valid = '0' and
+                   response_sequence_id = x"0000" and
+                   result_valid = '0' and
+                   result_data = x"0000" and
+                   result_quality = RESULT_QUALITY_NOMINAL and
+                   diagnostic_event = '0' and
+                   outlier_id_valid_out = '0' and
+                   outlier_id_out = "00" and
+                   system_mode = MODE_TRIPLEX_NOMINAL and
+                   active_replica_mask = "0111" and
+                   suspect_replica_mask = "0000" and
+                   isolated_replica_mask = "0000"
+                report "held pre-reset response reappeared after reset release"
+                severity error;
+        end loop;
+
+        wait until falling_edge(clk);
+        response_ready <= '1';
+        wait for 1 ns;
+        assert response_ready = '1' and response_valid = '0'
+            report "fresh post-reset request was not prepared with response_ready high"
+            severity error;
+        submit_and_wait_for_response(
+            "fresh nominal request after held-response reset",
+            x"2F00",
+            x"6B04",
+            false,
+            sample_data,
+            sample_sequence_id,
+            sample_valid,
+            fault_enable_a,
+            fault_type_a,
+            data_xor_mask_a,
+            sequence_xor_mask_a,
+            delay_cycles_a
+        );
+        response_ready <= '0';
+        wait for 1 ns;
+        check_response(
+            "fresh nominal request after held-response reset",
+            x"6B04",
+            golden_result(x"2F00", CAL_OFFSET),
+            RESULT_QUALITY_NOMINAL,
+            '0',
+            '0',
+            "00",
+            MODE_TRIPLEX_NOMINAL,
+            "0111",
+            "0000",
+            "0000"
+        );
+        consume_response(response_ready);
+        assert response_valid = '0' and sample_ready = '1'
+            report "fresh post-reset response was not consumed exactly once"
+            severity error;
+
+        report "AVFT CORE PHASE 1 AND 3.4.3.2-3.4.3.6-B INTEGRATION TESTS PASSED"
             severity note;
         simulation_done <= '1';
         wait;
