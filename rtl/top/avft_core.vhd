@@ -59,10 +59,26 @@ architecture structural of avft_core is
     signal transaction_pending : std_logic;
     signal collection_active   : std_logic;
     signal transaction_close   : std_logic;
+    signal captured_sequence_id_internal : std_logic_vector(15 downto 0);
+
+    -- Future Management Unit connections: active replica mask and agreement mask.
+    signal active_replica_mask_internal : std_logic_vector(3 downto 0);
+    signal agreement_mask_internal      : std_logic_vector(3 downto 0);
+
+    -- Future Mismatch Monitor, Management Unit, and Response Supervisor connections.
+    signal voter_outlier_id_valid : std_logic;
+    signal voter_outlier_id       : std_logic_vector(1 downto 0);
+
+    -- Future Response Supervisor connections.
+    signal selected_result_valid_internal        : std_logic;
+    signal selected_result_sequence_id_internal  : std_logic_vector(15 downto 0);
+    signal selected_result_data_internal         : std_logic_vector(15 downto 0);
 
     -- Pending Response Supervisor integration: driven by its response_valid output.
     signal response_valid_from_supervisor : std_logic;
 begin
+    captured_sequence_id <= captured_sequence_id_internal;
+
     transaction_controller_instance : entity work.transaction_controller
         generic map (
             LANE_RESPONSE_TIMEOUT_CYCLES => LANE_RESPONSE_TIMEOUT_CYCLES
@@ -77,9 +93,33 @@ begin
             response_ready       => response_ready,
             sample_ready         => sample_ready,
             captured_sample_data => captured_sample_data,
-            captured_sequence_id => captured_sequence_id,
+            captured_sequence_id => captured_sequence_id_internal,
             transaction_pending  => transaction_pending,
             collection_active    => collection_active,
             transaction_close    => transaction_close
+        );
+
+    u_active_set_voter : entity work.active_set_voter
+        port map (
+            expected_sequence_id        => captured_sequence_id_internal,
+            active_replica_mask         => active_replica_mask_internal,
+            replica_a_valid             => replica_a_valid,
+            replica_a_sequence_id       => replica_a_sequence_id,
+            replica_a_data              => replica_a_data,
+            replica_b_valid             => replica_b_valid,
+            replica_b_sequence_id       => replica_b_sequence_id,
+            replica_b_data              => replica_b_data,
+            replica_c_valid             => replica_c_valid,
+            replica_c_sequence_id       => replica_c_sequence_id,
+            replica_c_data              => replica_c_data,
+            replica_d_valid             => replica_d_valid,
+            replica_d_sequence_id       => replica_d_sequence_id,
+            replica_d_data              => replica_d_data,
+            selected_result_valid       => selected_result_valid_internal,
+            selected_result_sequence_id => selected_result_sequence_id_internal,
+            selected_result_data        => selected_result_data_internal,
+            agreement_mask              => agreement_mask_internal,
+            outlier_id_valid            => voter_outlier_id_valid,
+            outlier_id                  => voter_outlier_id
         );
 end architecture structural;
