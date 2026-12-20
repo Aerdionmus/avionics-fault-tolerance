@@ -132,10 +132,15 @@ architecture test of tb_avft_core is
             report scenario_name & ": response quality mismatch"
             severity error;
         assert diagnostic_event = expected_diagnostic and
-               outlier_id_valid_out = expected_outlier_valid and
-               outlier_id_out = expected_outlier_id
-            report scenario_name & ": response diagnostic mismatch"
+               outlier_id_valid_out = expected_outlier_valid
+            report scenario_name & ": response diagnostic-valid mismatch"
             severity error;
+
+        if expected_outlier_valid = '1' then
+            assert outlier_id_out = expected_outlier_id
+                report scenario_name & ": outlier replica ID mismatch"
+                severity error;
+        end if;
         assert system_mode = expected_mode and
                active_replica_mask = expected_active_mask and
                suspect_replica_mask = expected_suspect_mask and
@@ -146,6 +151,41 @@ architecture test of tb_avft_core is
             report scenario_name & ": unexpected standby or producer-ready state"
             severity error;
     end procedure check_response;
+
+    procedure check_invalid_response(
+        scenario_name : in string;
+        expected_sequence_id : in std_logic_vector(15 downto 0);
+        expected_diagnostic : in std_logic;
+        expected_mode : in system_mode_t;
+        expected_active_mask : in std_logic_vector(3 downto 0);
+        expected_suspect_mask : in std_logic_vector(3 downto 0);
+        expected_isolated_mask : in std_logic_vector(3 downto 0)
+    ) is
+    begin
+        assert response_valid = '1' and response_ready = '0'
+            report scenario_name & ": response was not held for checking"
+            severity error;
+        assert response_sequence_id = expected_sequence_id
+            report scenario_name & ": response sequence ID mismatch"
+            severity error;
+        assert result_valid = '0' and result_data = x"0000" and
+               result_quality = RESULT_QUALITY_INVALID
+            report scenario_name & ": invalid-result response fields mismatch"
+            severity error;
+        assert diagnostic_event = expected_diagnostic and
+               outlier_id_valid_out = '0'
+            report scenario_name & ": invalid-result diagnostic mismatch"
+            severity error;
+        assert system_mode = expected_mode and
+               active_replica_mask = expected_active_mask and
+               suspect_replica_mask = expected_suspect_mask and
+               isolated_replica_mask = expected_isolated_mask
+            report scenario_name & ": public mode or replica masks mismatch"
+            severity error;
+        assert standby_ready = '0' and sample_ready = '0'
+            report scenario_name & ": unexpected standby or producer-ready state"
+            severity error;
+    end procedure check_invalid_response;
 
     procedure submit_and_wait_for_response(
         scenario_name : in string;
@@ -221,6 +261,100 @@ architecture test of tb_avft_core is
             report scenario_name & ": timed out waiting for response_valid"
             severity error;
     end procedure submit_and_wait_for_response;
+
+    procedure submit_duplex_and_wait_for_response(
+        scenario_name : in string;
+        sample_value : in std_logic_vector(15 downto 0);
+        sequence_value : in std_logic_vector(15 downto 0);
+        corrupt_b : in boolean;
+        signal sample_data_signal : inout std_logic_vector(15 downto 0);
+        signal sample_sequence_id_signal : inout std_logic_vector(15 downto 0);
+        signal sample_valid_signal : inout std_logic;
+        signal fault_enable_b_signal : inout std_logic;
+        signal fault_type_b_signal : inout std_logic_vector(1 downto 0);
+        signal data_xor_mask_b_signal : inout std_logic_vector(15 downto 0);
+        signal sequence_xor_mask_b_signal : inout std_logic_vector(15 downto 0);
+        signal delay_cycles_b_signal : inout natural range 0 to 255;
+        signal fault_enable_d_signal : inout std_logic;
+        signal fault_type_d_signal : inout std_logic_vector(1 downto 0);
+        signal data_xor_mask_d_signal : inout std_logic_vector(15 downto 0);
+        signal sequence_xor_mask_d_signal : inout std_logic_vector(15 downto 0);
+        signal delay_cycles_d_signal : inout natural range 0 to 255
+    ) is
+        variable response_seen : boolean;
+    begin
+        wait until falling_edge(clk);
+        assert sample_ready = '1' and response_valid = '0'
+            report scenario_name & ": core was not ready for a new request"
+            severity error;
+
+        if corrupt_b then
+            fault_enable_b_signal <= '1';
+            fault_type_b_signal <= "01";
+            data_xor_mask_b_signal <= x"0001";
+        else
+            fault_enable_b_signal <= '0';
+            fault_type_b_signal <= "00";
+            data_xor_mask_b_signal <= (others => '0');
+        end if;
+        sequence_xor_mask_b_signal <= (others => '0');
+        delay_cycles_b_signal <= 0;
+
+        fault_enable_d_signal <= '1';
+        fault_type_d_signal <= "10";
+        data_xor_mask_d_signal <= (others => '0');
+        sequence_xor_mask_d_signal <= (others => '0');
+        delay_cycles_d_signal <= 0;
+
+        sample_data_signal <= sample_value;
+        sample_sequence_id_signal <= sequence_value;
+        sample_valid_signal <= '1';
+        wait for 1 ns;
+        if corrupt_b then
+            assert fault_enable_b_signal = '1' and
+                   fault_type_b_signal = "01" and
+                   data_xor_mask_b_signal = x"0001" and
+                   delay_cycles_b_signal = 0
+                report scenario_name & ": B fault profile was not set before acceptance"
+                severity error;
+        else
+            assert fault_enable_b_signal = '0'
+                report scenario_name & ": B fault was not disabled before acceptance"
+                severity error;
+        end if;
+        assert fault_enable_d_signal = '1' and
+               fault_type_d_signal = "10" and
+               delay_cycles_d_signal = 0
+            report scenario_name & ": D suppression was not set before acceptance"
+            severity error;
+
+        wait until rising_edge(clk);
+        wait for 1 ns;
+        assert captured_sample_data = sample_value and
+               captured_sequence_id = sequence_value
+            report scenario_name & ": producer request was not captured"
+            severity error;
+        assert sample_ready = '0'
+            report scenario_name & ": sample_ready remained high after acceptance"
+            severity error;
+        assert adapter_d_valid = '0'
+            report scenario_name & ": D suppression did not force adapted_valid low"
+            severity error;
+        sample_valid_signal <= '0';
+
+        response_seen := false;
+        for response_wait_cycle in 1 to LANE_RESPONSE_TIMEOUT_CYCLES + 2 loop
+            wait until rising_edge(clk);
+            wait for 1 ns;
+            if response_valid = '1' then
+                response_seen := true;
+                exit;
+            end if;
+        end loop;
+        assert response_seen
+            report scenario_name & ": timed out waiting for response_valid"
+            severity error;
+    end procedure submit_duplex_and_wait_for_response;
 
     procedure consume_response(
         signal response_ready_signal : inout std_logic
@@ -775,7 +909,129 @@ begin
         );
         consume_response(response_ready);
 
-        report "AVFT CORE PHASE 1 AND 3.4.3.2 INTEGRATION TESTS PASSED"
+        -- Phase F: exercise degraded duplex voting with D suppressed on every request.
+        assert system_mode = MODE_DEGRADED_DUPLEX and
+               active_replica_mask = "0110" and
+               suspect_replica_mask = "0000" and
+               isolated_replica_mask = "0001" and
+               standby_ready = '0'
+            report "degraded duplex tests did not begin with A isolated"
+            severity error;
+
+        wait until falling_edge(clk);
+        fault_enable_a <= '0';
+        fault_type_a <= "00";
+        data_xor_mask_a <= (others => '0');
+        sequence_xor_mask_a <= (others => '0');
+        delay_cycles_a <= 0;
+
+        persistent_sequence_id :=
+            persistent_sequence_id + to_unsigned(1, persistent_sequence_id'length);
+        submit_duplex_and_wait_for_response(
+            "degraded B/C agreement",
+            x"5000",
+            std_logic_vector(persistent_sequence_id),
+            false,
+            sample_data,
+            sample_sequence_id,
+            sample_valid,
+            fault_enable_b,
+            fault_type_b,
+            data_xor_mask_b,
+            sequence_xor_mask_b,
+            delay_cycles_b,
+            fault_enable_d,
+            fault_type_d,
+            data_xor_mask_d,
+            sequence_xor_mask_d,
+            delay_cycles_d
+        );
+        -- The response uses the pre-edge degraded mode; management enters
+        -- SPARE_QUALIFYING after this first post-isolation close.
+        check_response(
+            "degraded B/C agreement",
+            std_logic_vector(persistent_sequence_id),
+            golden_result(x"5000", CAL_OFFSET),
+            RESULT_QUALITY_DEGRADED,
+            '0',
+            '0',
+            "00",
+            MODE_SPARE_QUALIFYING,
+            "0110",
+            "0000",
+            "0001"
+        );
+        consume_response(response_ready);
+
+        persistent_sequence_id :=
+            persistent_sequence_id + to_unsigned(1, persistent_sequence_id'length);
+        submit_duplex_and_wait_for_response(
+            "degraded B/C disagreement",
+            x"6000",
+            std_logic_vector(persistent_sequence_id),
+            true,
+            sample_data,
+            sample_sequence_id,
+            sample_valid,
+            fault_enable_b,
+            fault_type_b,
+            data_xor_mask_b,
+            sequence_xor_mask_b,
+            delay_cycles_b,
+            fault_enable_d,
+            fault_type_d,
+            data_xor_mask_d,
+            sequence_xor_mask_d,
+            delay_cycles_d
+        );
+        check_invalid_response(
+            "degraded B/C disagreement",
+            std_logic_vector(persistent_sequence_id),
+            '1',
+            MODE_SPARE_QUALIFYING,
+            "0110",
+            "0000",
+            "0001"
+        );
+        consume_response(response_ready);
+
+        persistent_sequence_id :=
+            persistent_sequence_id + to_unsigned(1, persistent_sequence_id'length);
+        submit_duplex_and_wait_for_response(
+            "degraded B/C agreement restored",
+            x"7000",
+            std_logic_vector(persistent_sequence_id),
+            false,
+            sample_data,
+            sample_sequence_id,
+            sample_valid,
+            fault_enable_b,
+            fault_type_b,
+            data_xor_mask_b,
+            sequence_xor_mask_b,
+            delay_cycles_b,
+            fault_enable_d,
+            fault_type_d,
+            data_xor_mask_d,
+            sequence_xor_mask_d,
+            delay_cycles_d
+        );
+        check_response(
+            "degraded B/C agreement restored",
+            std_logic_vector(persistent_sequence_id),
+            golden_result(x"7000", CAL_OFFSET),
+            RESULT_QUALITY_DEGRADED,
+            '0',
+            '0',
+            "00",
+            MODE_SPARE_QUALIFYING,
+            "0110",
+            "0000",
+            "0001"
+        );
+        consume_response(response_ready);
+
+        report "AVFT CORE PHASE 1, 3.4.3.2, AND 3.4.3.3 INTEGRATION TESTS PASSED"
             severity note;
         simulation_done <= '1';
         wait;
