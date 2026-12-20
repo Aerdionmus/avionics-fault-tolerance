@@ -187,6 +187,25 @@ architecture test of tb_avft_core is
             severity error;
     end procedure check_invalid_response;
 
+    procedure wait_qualification_idle_gap is
+    begin
+        for idle_cycle in 1 to 2 loop
+            wait until rising_edge(clk);
+            wait for 1 ns;
+            assert sample_valid = '0' and sample_ready = '1' and
+                   response_valid = '0' and response_ready = '0'
+                report "qualification idle gap unexpectedly accepted or held a transaction"
+                severity error;
+            assert system_mode = MODE_SPARE_QUALIFYING and
+                   active_replica_mask = "0110" and
+                   suspect_replica_mask = "0000" and
+                   isolated_replica_mask = "0001" and
+                   standby_ready = '0'
+                report "mode, masks, or standby_ready changed during qualification idle gap"
+                severity error;
+        end loop;
+    end procedure wait_qualification_idle_gap;
+
     procedure submit_and_wait_for_response(
         scenario_name : in string;
         sample_value : in std_logic_vector(15 downto 0);
@@ -267,6 +286,8 @@ architecture test of tb_avft_core is
         sample_value : in std_logic_vector(15 downto 0);
         sequence_value : in std_logic_vector(15 downto 0);
         corrupt_b : in boolean;
+        suppress_d : in boolean;
+        expect_promotion_lookahead : in boolean;
         signal sample_data_signal : inout std_logic_vector(15 downto 0);
         signal sample_sequence_id_signal : inout std_logic_vector(15 downto 0);
         signal sample_valid_signal : inout std_logic;
@@ -282,6 +303,7 @@ architecture test of tb_avft_core is
         signal delay_cycles_d_signal : inout natural range 0 to 255
     ) is
         variable response_seen : boolean;
+        variable promotion_seen : boolean;
     begin
         wait until falling_edge(clk);
         assert sample_ready = '1' and response_valid = '0'
@@ -300,8 +322,13 @@ architecture test of tb_avft_core is
         sequence_xor_mask_b_signal <= (others => '0');
         delay_cycles_b_signal <= 0;
 
-        fault_enable_d_signal <= '1';
-        fault_type_d_signal <= "10";
+        if suppress_d then
+            fault_enable_d_signal <= '1';
+            fault_type_d_signal <= "10";
+        else
+            fault_enable_d_signal <= '0';
+            fault_type_d_signal <= "00";
+        end if;
         data_xor_mask_d_signal <= (others => '0');
         sequence_xor_mask_d_signal <= (others => '0');
         delay_cycles_d_signal <= 0;
@@ -322,11 +349,19 @@ architecture test of tb_avft_core is
                 report scenario_name & ": B fault was not disabled before acceptance"
                 severity error;
         end if;
-        assert fault_enable_d_signal = '1' and
-               fault_type_d_signal = "10" and
-               delay_cycles_d_signal = 0
-            report scenario_name & ": D suppression was not set before acceptance"
-            severity error;
+        if suppress_d then
+            assert fault_enable_d_signal = '1' and
+                   fault_type_d_signal = "10" and
+                   delay_cycles_d_signal = 0
+                report scenario_name & ": D suppression was not set before acceptance"
+                severity error;
+        else
+            assert fault_enable_d_signal = '0' and
+                   fault_type_d_signal = "00" and
+                   delay_cycles_d_signal = 0
+                report scenario_name & ": normal D profile was not set before acceptance"
+                severity error;
+        end if;
 
         wait until rising_edge(clk);
         wait for 1 ns;
@@ -337,13 +372,39 @@ architecture test of tb_avft_core is
         assert sample_ready = '0'
             report scenario_name & ": sample_ready remained high after acceptance"
             severity error;
-        assert adapter_d_valid = '0'
-            report scenario_name & ": D suppression did not force adapted_valid low"
-            severity error;
+        if suppress_d then
+            assert adapter_d_valid = '0'
+                report scenario_name & ": D suppression did not force adapted_valid low"
+                severity error;
+        else
+            assert adapter_d_valid = '1'
+                report scenario_name & ": normal D record was not valid"
+                severity error;
+        end if;
+
         sample_valid_signal <= '0';
 
         response_seen := false;
+        promotion_seen := false;
         for response_wait_cycle in 1 to LANE_RESPONSE_TIMEOUT_CYCLES + 2 loop
+            wait until falling_edge(clk);
+            if expect_promotion_lookahead then
+                if response_wait_cycle < LANE_RESPONSE_TIMEOUT_CYCLES then
+                    assert standby_ready = '0'
+                        report scenario_name & ": promotion look-ahead asserted too early"
+                        severity error;
+                else
+                    assert standby_ready = '1'
+                        report scenario_name & ": Q-th promotion look-ahead was not asserted"
+                        severity error;
+                    promotion_seen := true;
+                end if;
+            else
+                assert standby_ready = '0'
+                    report scenario_name & ": standby_ready asserted before the Q-th close"
+                    severity error;
+            end if;
+
             wait until rising_edge(clk);
             wait for 1 ns;
             if response_valid = '1' then
@@ -353,6 +414,9 @@ architecture test of tb_avft_core is
         end loop;
         assert response_seen
             report scenario_name & ": timed out waiting for response_valid"
+            severity error;
+        assert promotion_seen = expect_promotion_lookahead
+            report scenario_name & ": Q-th promotion look-ahead timing mismatch"
             severity error;
     end procedure submit_duplex_and_wait_for_response;
 
@@ -557,6 +621,9 @@ begin
     begin
         assert MISMATCH_PERSISTENCE >= 2
             report "Transient and pre-threshold outlier tests require MISMATCH_PERSISTENCE >= 2"
+            severity failure;
+        assert STANDBY_QUALIFY_SAMPLES >= 2
+            report "Qualification-reset integration tests require STANDBY_QUALIFY_SAMPLES >= 2"
             severity failure;
 
         -- Phase A: reset and initialization.
@@ -932,6 +999,8 @@ begin
             x"5000",
             std_logic_vector(persistent_sequence_id),
             false,
+            true,
+            false,
             sample_data,
             sample_sequence_id,
             sample_valid,
@@ -970,6 +1039,8 @@ begin
             x"6000",
             std_logic_vector(persistent_sequence_id),
             true,
+            true,
+            false,
             sample_data,
             sample_sequence_id,
             sample_valid,
@@ -1002,6 +1073,8 @@ begin
             x"7000",
             std_logic_vector(persistent_sequence_id),
             false,
+            true,
+            false,
             sample_data,
             sample_sequence_id,
             sample_valid,
@@ -1031,7 +1104,196 @@ begin
         );
         consume_response(response_ready);
 
-        report "AVFT CORE PHASE 1, 3.4.3.2, AND 3.4.3.3 INTEGRATION TESTS PASSED"
+        -- Phase G: qualification progress, reset on failure, and requalification.
+        assert system_mode = MODE_SPARE_QUALIFYING and
+               active_replica_mask = "0110" and
+               suspect_replica_mask = "0000" and
+               isolated_replica_mask = "0001" and
+               standby_ready = '0'
+            report "qualification campaign did not start in the expected state"
+            severity error;
+
+        for qualification_index in 1 to STANDBY_QUALIFY_SAMPLES - 1 loop
+            persistent_sequence_id :=
+                persistent_sequence_id + to_unsigned(1, persistent_sequence_id'length);
+            submit_duplex_and_wait_for_response(
+                "initial standby qualification progress",
+                x"8000",
+                std_logic_vector(persistent_sequence_id),
+                false,
+                false,
+                false,
+                sample_data,
+                sample_sequence_id,
+                sample_valid,
+                fault_enable_b,
+                fault_type_b,
+                data_xor_mask_b,
+                sequence_xor_mask_b,
+                delay_cycles_b,
+                fault_enable_d,
+                fault_type_d,
+                data_xor_mask_d,
+                sequence_xor_mask_d,
+                delay_cycles_d
+            );
+            check_response(
+                "initial standby qualification progress",
+                std_logic_vector(persistent_sequence_id),
+                golden_result(x"8000", CAL_OFFSET),
+                RESULT_QUALITY_DEGRADED,
+                '0',
+                '0',
+                "00",
+                MODE_SPARE_QUALIFYING,
+                "0110",
+                "0000",
+                "0001"
+            );
+            consume_response(response_ready);
+
+            if qualification_index < STANDBY_QUALIFY_SAMPLES - 1 then
+                wait_qualification_idle_gap;
+            end if;
+        end loop;
+
+        assert system_mode = MODE_SPARE_QUALIFYING and
+               active_replica_mask = "0110" and
+               isolated_replica_mask = "0001" and
+               standby_ready = '0'
+            report "Q-1 initial qualifying transactions promoted D prematurely"
+            severity error;
+        wait_qualification_idle_gap;
+
+        -- A B/C disagreement is invalid in duplex and resets the qualifier streak.
+        persistent_sequence_id :=
+            persistent_sequence_id + to_unsigned(1, persistent_sequence_id'length);
+        submit_duplex_and_wait_for_response(
+            "qualification reset by B/C disagreement",
+            x"9000",
+            std_logic_vector(persistent_sequence_id),
+            true,
+            false,
+            false,
+            sample_data,
+            sample_sequence_id,
+            sample_valid,
+            fault_enable_b,
+            fault_type_b,
+            data_xor_mask_b,
+            sequence_xor_mask_b,
+            delay_cycles_b,
+            fault_enable_d,
+            fault_type_d,
+            data_xor_mask_d,
+            sequence_xor_mask_d,
+            delay_cycles_d
+        );
+        check_invalid_response(
+            "qualification reset by B/C disagreement",
+            std_logic_vector(persistent_sequence_id),
+            '1',
+            MODE_SPARE_QUALIFYING,
+            "0110",
+            "0000",
+            "0001"
+        );
+        consume_response(response_ready);
+
+        -- Rebuild a fresh Q-1 streak after the failed transaction.
+        for qualification_index in 1 to STANDBY_QUALIFY_SAMPLES - 1 loop
+            persistent_sequence_id :=
+                persistent_sequence_id + to_unsigned(1, persistent_sequence_id'length);
+            submit_duplex_and_wait_for_response(
+                "requalification progress after failure",
+                x"A000",
+                std_logic_vector(persistent_sequence_id),
+                false,
+                false,
+                false,
+                sample_data,
+                sample_sequence_id,
+                sample_valid,
+                fault_enable_b,
+                fault_type_b,
+                data_xor_mask_b,
+                sequence_xor_mask_b,
+                delay_cycles_b,
+                fault_enable_d,
+                fault_type_d,
+                data_xor_mask_d,
+                sequence_xor_mask_d,
+                delay_cycles_d
+            );
+            check_response(
+                "requalification progress after failure",
+                std_logic_vector(persistent_sequence_id),
+                golden_result(x"A000", CAL_OFFSET),
+                RESULT_QUALITY_DEGRADED,
+                '0',
+                '0',
+                "00",
+                MODE_SPARE_QUALIFYING,
+                "0110",
+                "0000",
+                "0001"
+            );
+            consume_response(response_ready);
+
+            if qualification_index < STANDBY_QUALIFY_SAMPLES - 1 then
+                wait_qualification_idle_gap;
+            end if;
+        end loop;
+
+        assert system_mode = MODE_SPARE_QUALIFYING and
+               active_replica_mask = "0110" and
+               suspect_replica_mask = "0000" and
+               isolated_replica_mask = "0001" and
+               standby_ready = '0'
+            report "Q-1 post-failure qualifying transactions promoted D prematurely"
+            severity error;
+        wait_qualification_idle_gap;
+
+        -- The Q-th matching close promotes D, but its captured response is degraded.
+        persistent_sequence_id :=
+            persistent_sequence_id + to_unsigned(1, persistent_sequence_id'length);
+        submit_duplex_and_wait_for_response(
+            "Q-th standby qualification promotion",
+            x"B000",
+            std_logic_vector(persistent_sequence_id),
+            false,
+            false,
+            true,
+            sample_data,
+            sample_sequence_id,
+            sample_valid,
+            fault_enable_b,
+            fault_type_b,
+            data_xor_mask_b,
+            sequence_xor_mask_b,
+            delay_cycles_b,
+            fault_enable_d,
+            fault_type_d,
+            data_xor_mask_d,
+            sequence_xor_mask_d,
+            delay_cycles_d
+        );
+        check_response(
+            "Q-th standby qualification promotion",
+            std_logic_vector(persistent_sequence_id),
+            golden_result(x"B000", CAL_OFFSET),
+            RESULT_QUALITY_DEGRADED,
+            '1',
+            '0',
+            "00",
+            MODE_TRIPLEX_RECOVERED,
+            "1110",
+            "0000",
+            "0001"
+        );
+        consume_response(response_ready);
+
+        report "AVFT CORE PHASE 1 AND 3.4.3.2-3.4.3.4 INTEGRATION TESTS PASSED"
             severity note;
         simulation_done <= '1';
         wait;
