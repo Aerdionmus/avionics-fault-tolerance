@@ -101,6 +101,143 @@ architecture test of tb_avft_core is
         end if;
         return std_logic_vector(to_unsigned(total, 16));
     end function golden_result;
+
+    procedure check_response(
+        scenario_name : in string;
+        expected_sequence_id : in std_logic_vector(15 downto 0);
+        expected_data : in std_logic_vector(15 downto 0);
+        expected_quality : in result_quality_t;
+        expected_diagnostic : in std_logic;
+        expected_outlier_valid : in std_logic;
+        expected_outlier_id : in std_logic_vector(1 downto 0);
+        expected_mode : in system_mode_t;
+        expected_active_mask : in std_logic_vector(3 downto 0);
+        expected_suspect_mask : in std_logic_vector(3 downto 0);
+        expected_isolated_mask : in std_logic_vector(3 downto 0)
+    ) is
+    begin
+        assert response_valid = '1' and response_ready = '0'
+            report scenario_name & ": response was not held for checking"
+            severity error;
+        assert result_valid = '1'
+            report scenario_name & ": expected a valid result"
+            severity error;
+        assert response_sequence_id = expected_sequence_id
+            report scenario_name & ": response sequence ID mismatch"
+            severity error;
+        assert result_data = expected_data
+            report scenario_name & ": result differs from the golden result"
+            severity error;
+        assert result_quality = expected_quality
+            report scenario_name & ": response quality mismatch"
+            severity error;
+        assert diagnostic_event = expected_diagnostic and
+               outlier_id_valid_out = expected_outlier_valid and
+               outlier_id_out = expected_outlier_id
+            report scenario_name & ": response diagnostic mismatch"
+            severity error;
+        assert system_mode = expected_mode and
+               active_replica_mask = expected_active_mask and
+               suspect_replica_mask = expected_suspect_mask and
+               isolated_replica_mask = expected_isolated_mask
+            report scenario_name & ": public mode or replica masks mismatch"
+            severity error;
+        assert standby_ready = '0' and sample_ready = '0'
+            report scenario_name & ": unexpected standby or producer-ready state"
+            severity error;
+    end procedure check_response;
+
+    procedure submit_and_wait_for_response(
+        scenario_name : in string;
+        sample_value : in std_logic_vector(15 downto 0);
+        sequence_value : in std_logic_vector(15 downto 0);
+        corrupt_a : in boolean;
+        signal sample_data_signal : inout std_logic_vector(15 downto 0);
+        signal sample_sequence_id_signal : inout std_logic_vector(15 downto 0);
+        signal sample_valid_signal : inout std_logic;
+        signal fault_enable_a_signal : inout std_logic;
+        signal fault_type_a_signal : inout std_logic_vector(1 downto 0);
+        signal data_xor_mask_a_signal : inout std_logic_vector(15 downto 0);
+        signal sequence_xor_mask_a_signal : inout std_logic_vector(15 downto 0);
+        signal delay_cycles_a_signal : inout natural range 0 to 255
+    ) is
+        variable response_seen : boolean;
+    begin
+        wait until falling_edge(clk);
+        assert sample_ready = '1' and response_valid = '0'
+            report scenario_name & ": core was not ready for a new request"
+            severity error;
+
+        if corrupt_a then
+            fault_enable_a_signal <= '1';
+            fault_type_a_signal <= "01";
+            data_xor_mask_a_signal <= x"0001";
+        else
+            fault_enable_a_signal <= '0';
+            fault_type_a_signal <= "00";
+            data_xor_mask_a_signal <= (others => '0');
+        end if;
+        sequence_xor_mask_a_signal <= (others => '0');
+        delay_cycles_a_signal <= 0;
+
+        sample_data_signal <= sample_value;
+        sample_sequence_id_signal <= sequence_value;
+        sample_valid_signal <= '1';
+        wait for 1 ns;
+        if corrupt_a then
+            assert fault_enable_a_signal = '1' and
+                   fault_type_a_signal = "01" and
+                   data_xor_mask_a_signal = x"0001" and
+                   delay_cycles_a_signal = 0
+                report scenario_name & ": A fault profile was not set before acceptance"
+                severity error;
+        else
+            assert fault_enable_a_signal = '0'
+                report scenario_name & ": A fault was not disabled before acceptance"
+                severity error;
+        end if;
+
+        wait until rising_edge(clk);
+        wait for 1 ns;
+        assert captured_sample_data = sample_value and
+               captured_sequence_id = sequence_value
+            report scenario_name & ": producer request was not captured"
+            severity error;
+        assert sample_ready = '0'
+            report scenario_name & ": sample_ready remained high after acceptance"
+            severity error;
+        sample_valid_signal <= '0';
+
+        response_seen := false;
+        for response_wait_cycle in 1 to LANE_RESPONSE_TIMEOUT_CYCLES + 2 loop
+            wait until rising_edge(clk);
+            wait for 1 ns;
+            if response_valid = '1' then
+                response_seen := true;
+                exit;
+            end if;
+        end loop;
+        assert response_seen
+            report scenario_name & ": timed out waiting for response_valid"
+            severity error;
+    end procedure submit_and_wait_for_response;
+
+    procedure consume_response(
+        signal response_ready_signal : inout std_logic
+    ) is
+    begin
+        wait until falling_edge(clk);
+        assert response_valid = '1' and response_ready = '0'
+            report "response must be valid before its retirement handshake"
+            severity error;
+        response_ready_signal <= '1';
+        wait until rising_edge(clk);
+        wait for 1 ns;
+        assert response_valid = '0' and sample_ready = '1'
+            report "response retirement did not return the core to ready"
+            severity error;
+        response_ready_signal <= '0';
+    end procedure consume_response;
 begin
     request_accept <= sample_valid and sample_ready;
 
@@ -282,7 +419,12 @@ begin
         variable saved_outlier_id     : std_logic_vector(1 downto 0);
         variable accepted_count       : natural := 0;
         variable completed_count      : natural := 0;
+        variable persistent_sequence_id : unsigned(15 downto 0);
     begin
+        assert MISMATCH_PERSISTENCE >= 2
+            report "Transient and pre-threshold outlier tests require MISMATCH_PERSISTENCE >= 2"
+            severity failure;
+
         -- Phase A: reset and initialization.
         rst_n <= '0';
         sample_valid <= '0';
@@ -473,7 +615,168 @@ begin
             report "nominal integration test did not retire exactly one response"
             severity error;
 
-        report "AVFT CORE PHASE 1 INTEGRATION TESTS PASSED" severity note;
+        -- Phase D: one transient A outlier, followed by a clean recovery transaction.
+        assert system_mode = MODE_TRIPLEX_NOMINAL
+            report "transient outlier test must begin in TRIPLEX_NOMINAL"
+            severity error;
+        submit_and_wait_for_response(
+            "transient A outlier",
+            x"0100",
+            x"3A72",
+            true,
+            sample_data,
+            sample_sequence_id,
+            sample_valid,
+            fault_enable_a,
+            fault_type_a,
+            data_xor_mask_a,
+            sequence_xor_mask_a,
+            delay_cycles_a
+        );
+        check_response(
+            "transient A outlier",
+            x"3A72",
+            golden_result(x"0100", CAL_OFFSET),
+            RESULT_QUALITY_NOMINAL,
+            '1',
+            '1',
+            REPLICA_A_ID,
+            MODE_TRIPLEX_SUSPECT,
+            "0111",
+            "0001",
+            "0000"
+        );
+        consume_response(response_ready);
+
+        submit_and_wait_for_response(
+            "clean recovery after transient A outlier",
+            x"2345",
+            x"3A73",
+            false,
+            sample_data,
+            sample_sequence_id,
+            sample_valid,
+            fault_enable_a,
+            fault_type_a,
+            data_xor_mask_a,
+            sequence_xor_mask_a,
+            delay_cycles_a
+        );
+        check_response(
+            "clean recovery after transient A outlier",
+            x"3A73",
+            golden_result(x"2345", CAL_OFFSET),
+            RESULT_QUALITY_NOMINAL,
+            '0',
+            '0',
+            REPLICA_A_ID,
+            MODE_TRIPLEX_NOMINAL,
+            "0111",
+            "0000",
+            "0000"
+        );
+        consume_response(response_ready);
+
+        -- Phase E: consecutive A outliers through the configured M-th isolation close.
+        assert system_mode = MODE_TRIPLEX_NOMINAL
+            report "persistent outlier test must begin in TRIPLEX_NOMINAL"
+            severity error;
+        persistent_sequence_id := to_unsigned(16#3A74#, 16);
+        submit_and_wait_for_response(
+            "first persistent A outlier",
+            x"3000",
+            std_logic_vector(persistent_sequence_id),
+            true,
+            sample_data,
+            sample_sequence_id,
+            sample_valid,
+            fault_enable_a,
+            fault_type_a,
+            data_xor_mask_a,
+            sequence_xor_mask_a,
+            delay_cycles_a
+        );
+        check_response(
+            "first persistent A outlier",
+            std_logic_vector(persistent_sequence_id),
+            golden_result(x"3000", CAL_OFFSET),
+            RESULT_QUALITY_NOMINAL,
+            '1',
+            '1',
+            REPLICA_A_ID,
+            MODE_TRIPLEX_SUSPECT,
+            "0111",
+            "0001",
+            "0000"
+        );
+        consume_response(response_ready);
+
+        for mismatch_index in 2 to MISMATCH_PERSISTENCE - 1 loop
+            persistent_sequence_id :=
+                persistent_sequence_id + to_unsigned(1, persistent_sequence_id'length);
+            submit_and_wait_for_response(
+                "persistent A outlier before threshold",
+                x"3000",
+                std_logic_vector(persistent_sequence_id),
+                true,
+                sample_data,
+                sample_sequence_id,
+                sample_valid,
+                fault_enable_a,
+                fault_type_a,
+                data_xor_mask_a,
+                sequence_xor_mask_a,
+                delay_cycles_a
+            );
+            check_response(
+                "persistent A outlier before threshold",
+                std_logic_vector(persistent_sequence_id),
+                golden_result(x"3000", CAL_OFFSET),
+                RESULT_QUALITY_NOMINAL,
+                '1',
+                '1',
+                REPLICA_A_ID,
+                MODE_TRIPLEX_SUSPECT,
+                "0111",
+                "0001",
+                "0000"
+            );
+            consume_response(response_ready);
+        end loop;
+
+        persistent_sequence_id :=
+            persistent_sequence_id + to_unsigned(1, persistent_sequence_id'length);
+        submit_and_wait_for_response(
+            "M-th persistent A outlier",
+            x"3000",
+            std_logic_vector(persistent_sequence_id),
+            true,
+            sample_data,
+            sample_sequence_id,
+            sample_valid,
+            fault_enable_a,
+            fault_type_a,
+            data_xor_mask_a,
+            sequence_xor_mask_a,
+            delay_cycles_a
+        );
+        check_response(
+            "M-th persistent A outlier",
+            std_logic_vector(persistent_sequence_id),
+            golden_result(x"3000", CAL_OFFSET),
+            RESULT_QUALITY_DEGRADED,
+            '1',
+            '1',
+            REPLICA_A_ID,
+            MODE_DEGRADED_DUPLEX,
+            "0110",
+            "0000",
+            "0001"
+        );
+        consume_response(response_ready);
+
+        report "AVFT CORE PHASE 1 AND 3.4.3.2 INTEGRATION TESTS PASSED"
+            severity note;
         simulation_done <= '1';
         wait;
     end process stimulus;
