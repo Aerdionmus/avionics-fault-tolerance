@@ -1,6 +1,7 @@
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
+use std.textio.all;
 use work.avft_types_pkg.all;
 
 entity tb_avft_core is
@@ -8,7 +9,11 @@ entity tb_avft_core is
         CAL_OFFSET                   : natural range 0 to 65535 := 16;
         LANE_RESPONSE_TIMEOUT_CYCLES : positive := 2;
         MISMATCH_PERSISTENCE         : positive := 2;
-        STANDBY_QUALIFY_SAMPLES      : positive := 3
+        STANDBY_QUALIFY_SAMPLES      : positive := 3;
+        OUTPUT_DIRECTORY             : string := "";
+        RUN_ID                       : string := "";
+        PROFILE_ID                   : string := "B3";
+        SCENARIO_ID                  : string := "B3_DIRECTED_INTEGRATION_SUITE"
     );
 end entity tb_avft_core;
 
@@ -281,9 +286,11 @@ architecture test of tb_avft_core is
     ) of event_signature_t;
 
     type fault_lifecycle_t is record
-        replica_index       : replica_index_t;
-        activation_count    : natural;
-        termination_count   : natural;
+        replica_index             : replica_index_t;
+        activation_count          : natural;
+        termination_count         : natural;
+        activation_profile        : fault_profile_t;
+        activation_profile_loaded : boolean;
     end record fault_lifecycle_t;
 
     type fault_lifecycle_buffer_t is array (
@@ -601,6 +608,365 @@ architecture test of tb_avft_core is
             event_records(event_record_count) := event_row;
         end if;
     end procedure emit_observation;
+
+    function decimal_text(value : natural) return string is
+        variable reversed_digits : string(1 to 32);
+        variable result_digits   : string(1 to 32);
+        variable digit_count     : natural := 0;
+        variable remaining_value : natural := value;
+    begin
+        if remaining_value = 0 then
+            return "0";
+        end if;
+
+        while remaining_value > 0 loop
+            digit_count := digit_count + 1;
+            reversed_digits(digit_count) :=
+                character'val(character'pos('0') + (remaining_value mod 10));
+            remaining_value := remaining_value / 10;
+        end loop;
+
+        for digit_index in 1 to digit_count loop
+            result_digits(digit_index) :=
+                reversed_digits(digit_count - digit_index + 1);
+        end loop;
+        return result_digits(1 to digit_count);
+    end function decimal_text;
+
+    function identifier_text(
+        prefix_value : string;
+        identifier_value : natural
+    ) return string is
+        variable digits          : string(1 to 32);
+        variable result_value    : string(1 to 40);
+        variable digit_count     : natural := 0;
+        variable output_position : natural := 1;
+        variable remaining_value : natural := identifier_value;
+        variable padding_count  : natural;
+    begin
+        if remaining_value = 0 then
+            digits(1) := '0';
+            digit_count := 1;
+        else
+            while remaining_value > 0 loop
+                digit_count := digit_count + 1;
+                digits(digit_count) :=
+                    character'val(character'pos('0') + (remaining_value mod 10));
+                remaining_value := remaining_value / 10;
+            end loop;
+            for digit_index in 1 to digit_count / 2 loop
+                remaining_value := character'pos(digits(digit_index));
+                digits(digit_index) :=
+                    digits(digit_count - digit_index + 1);
+                digits(digit_count - digit_index + 1) :=
+                    character'val(remaining_value);
+            end loop;
+        end if;
+
+        for prefix_index in prefix_value'range loop
+            result_value(output_position) := prefix_value(prefix_index);
+            output_position := output_position + 1;
+        end loop;
+        if digit_count < 6 then
+            padding_count := 6 - digit_count;
+            for padding_index in 1 to padding_count loop
+                result_value(output_position) := '0';
+                output_position := output_position + 1;
+            end loop;
+        end if;
+        for digit_index in 1 to digit_count loop
+            result_value(output_position) := digits(digit_index);
+            output_position := output_position + 1;
+        end loop;
+        return result_value(1 to output_position - 1);
+    end function identifier_text;
+
+    function csv_quoted(value : string) return string is
+        variable escaped_value : string(1 to (2 * value'length) + 2);
+        variable output_index  : natural := 1;
+    begin
+        escaped_value(output_index) := '"';
+        output_index := output_index + 1;
+        for character_index in value'range loop
+            if value(character_index) = '"' then
+                escaped_value(output_index) := '"';
+                output_index := output_index + 1;
+            end if;
+            escaped_value(output_index) := value(character_index);
+            output_index := output_index + 1;
+        end loop;
+        escaped_value(output_index) := '"';
+        return escaped_value(1 to output_index);
+    end function csv_quoted;
+
+    procedure append_csv_field(
+        variable output_line : inout line;
+        variable first_field : inout boolean;
+        constant value : in string
+    ) is
+    begin
+        if not first_field then
+            write(output_line, string'(","));
+        end if;
+        write(output_line, csv_quoted(value));
+        first_field := false;
+    end procedure append_csv_field;
+
+    function bit_text(value : std_logic) return string is
+    begin
+        case value is
+            when '0' =>
+                return "0";
+            when '1' =>
+                return "1";
+            when others =>
+                assert false
+                    report "CSV boolean contains a non-binary std_logic value"
+                    severity failure;
+                return "NA";
+        end case;
+    end function bit_text;
+
+    function boolean_text(value : boolean) return string is
+    begin
+        if value then
+            return "1";
+        end if;
+        return "0";
+    end function boolean_text;
+
+    function binary_text(
+        value : std_logic_vector;
+        allow_uninitialized : boolean := false
+    ) return string is
+        variable result_value : string(1 to value'length);
+        variable output_index : natural := 1;
+        variable all_uninitialized : boolean := true;
+    begin
+        for bit_index in value'range loop
+            if value(bit_index) /= 'U' then
+                all_uninitialized := false;
+            end if;
+        end loop;
+        if allow_uninitialized and all_uninitialized then
+            return "NA";
+        end if;
+
+        for bit_index in value'range loop
+            case value(bit_index) is
+                when '0' =>
+                    result_value(output_index) := '0';
+                when '1' =>
+                    result_value(output_index) := '1';
+                when others =>
+                    assert false
+                        report "CSV binary field contains a non-binary std_logic value"
+                        severity failure;
+                    result_value(output_index) := '0';
+            end case;
+            output_index := output_index + 1;
+        end loop;
+        return result_value;
+    end function binary_text;
+
+    function hex_digit(value : std_logic_vector(3 downto 0)) return character is
+    begin
+        case value is
+            when "0000" => return '0';
+            when "0001" => return '1';
+            when "0010" => return '2';
+            when "0011" => return '3';
+            when "0100" => return '4';
+            when "0101" => return '5';
+            when "0110" => return '6';
+            when "0111" => return '7';
+            when "1000" => return '8';
+            when "1001" => return '9';
+            when "1010" => return 'A';
+            when "1011" => return 'B';
+            when "1100" => return 'C';
+            when "1101" => return 'D';
+            when "1110" => return 'E';
+            when "1111" => return 'F';
+            when others =>
+                assert false
+                    report "CSV hexadecimal field contains a non-binary value"
+                    severity failure;
+                return '0';
+        end case;
+    end function hex_digit;
+
+    function hex16_text(value : std_logic_vector(15 downto 0)) return string is
+        variable result_value : string(1 to 4);
+    begin
+        for nibble_index in 0 to 3 loop
+            result_value(nibble_index + 1) :=
+                hex_digit(value(15 - 4 * nibble_index downto
+                                12 - 4 * nibble_index));
+        end loop;
+        return result_value;
+    end function hex16_text;
+
+    function mode_text(
+        value : system_mode_t;
+        allow_uninitialized : boolean := false
+    ) return string is
+    begin
+        case value is
+            when MODE_INITIALISING      => return "INITIALISING";
+            when MODE_TRIPLEX_NOMINAL   => return "TRIPLEX_NOMINAL";
+            when MODE_TRIPLEX_SUSPECT   => return "TRIPLEX_SUSPECT";
+            when MODE_DEGRADED_DUPLEX   => return "DEGRADED_DUPLEX";
+            when MODE_SPARE_QUALIFYING  => return "SPARE_QUALIFYING";
+            when MODE_TRIPLEX_RECOVERED => return "TRIPLEX_RECOVERED";
+            when "UUUU" =>
+                if allow_uninitialized then
+                    return "NA";
+                end if;
+                assert false
+                    report "Uninitialized system mode cannot be serialized"
+                    severity failure;
+                return "NA";
+            when others =>
+                assert false
+                    report "Unknown system mode in CSV record: " &
+                           std_logic'image(value(3)) &
+                           std_logic'image(value(2)) &
+                           std_logic'image(value(1)) &
+                           std_logic'image(value(0))
+                    severity failure;
+                return "NA";
+        end case;
+    end function mode_text;
+
+    function quality_text(value : result_quality_t) return string is
+    begin
+        case value is
+            when RESULT_QUALITY_NOMINAL  => return "NOMINAL";
+            when RESULT_QUALITY_DEGRADED => return "DEGRADED";
+            when RESULT_QUALITY_INVALID  => return "INVALID";
+            when RESULT_QUALITY_RESERVED => return "RESERVED";
+            when others =>
+                assert false report "Unknown result quality in CSV record"
+                    severity failure;
+                return "NA";
+        end case;
+    end function quality_text;
+
+    function terminal_status_text(value : transaction_terminal_t) return string is
+    begin
+        case value is
+            when TX_RESPONSE_HANDSHAKEN =>
+                return "RESPONSE_HANDSHAKEN";
+            when TX_RESET_ABORTED_BEFORE_PRODUCTION =>
+                return "RESET_ABORTED_BEFORE_PRODUCTION";
+            when TX_RESET_ABORTED_AFTER_PRODUCTION =>
+                return "RESET_ABORTED_AFTER_PRODUCTION_BEFORE_HANDSHAKE";
+            when TX_PRODUCED_UNCONSUMED_AT_RUN_END =>
+                return "PRODUCED_UNCONSUMED_AT_RUN_END";
+            when TX_NO_RESPONSE_AT_RUN_END =>
+                return "NO_RESPONSE_AT_RUN_END";
+            when TX_OPEN =>
+                assert false report "Open transaction cannot be serialized"
+                    severity failure;
+                return "NA";
+        end case;
+    end function terminal_status_text;
+
+    function edge_phase_text(value : instrumentation_edge_phase_t) return string is
+    begin
+        case value is
+            when EDGE_PRE_FIRST_RISING => return "PRE_FIRST_RISING";
+            when EDGE_PRE_RISING => return "PRE_RISING";
+            when EDGE_POST_RISING_SETTLED => return "POST_RISING_SETTLED";
+            when EDGE_FALLING => return "FALLING";
+            when EDGE_BETWEEN_EDGES => return "BETWEEN_EDGES";
+        end case;
+    end function edge_phase_text;
+
+    function event_type_text(value : instrumentation_event_kind_t) return string is
+    begin
+        case value is
+            when EVENT_RUN_START => return "RUN_START";
+            when EVENT_REQUEST_ACCEPT => return "REQUEST_ACCEPT";
+            when EVENT_FAULT_ACTIVATION => return "FAULT_ACTIVATION";
+            when EVENT_FAULT_RESTORATION => return "FAULT_RESTORATION";
+            when EVENT_FAULT_RESET_TERMINATION =>
+                return "FAULT_RESET_TERMINATION";
+            when EVENT_RESPONSE_PRODUCTION => return "RESPONSE_PRODUCTION";
+            when EVENT_RESPONSE_HANDSHAKE => return "RESPONSE_HANDSHAKE";
+            when EVENT_DIAGNOSTIC => return "DIAGNOSTIC_EVENT";
+            when EVENT_OUTLIER_REPORTED => return "OUTLIER_REPORTED";
+            when EVENT_ADAPTED_VALID_ASSERT => return "ADAPTED_VALID_ASSERT";
+            when EVENT_ISOLATION_TRANSITION => return "ISOLATION_TRANSITION";
+            when EVENT_PROMOTION_TRANSITION => return "PROMOTION_TRANSITION";
+            when EVENT_MODE_TRANSITION => return "MODE_TRANSITION";
+            when EVENT_RESET_ASSERTED => return "RESET_ASSERTED";
+            when EVENT_RESET_DEASSERTED => return "RESET_DEASSERTED";
+            when EVENT_RESET_ABORT => return "RESET_ABORT";
+            when EVENT_RUN_END => return "RUN_END";
+        end case;
+    end function event_type_text;
+
+    function replica_text(value : optional_replica_index_t) return string is
+    begin
+        case value is
+            when -1 => return "NA";
+            when 0 => return "A";
+            when 1 => return "B";
+            when 2 => return "C";
+            when 3 => return "D";
+        end case;
+    end function replica_text;
+
+    function command_fault_type_text(value : std_logic_vector(1 downto 0))
+        return string is
+    begin
+        case value is
+            when "00" => return "NONE";
+            when "01" => return "DATA_CORRUPTION";
+            when "10" => return "VALID_SUPPRESSION";
+            when "11" => return "STALE_SEQUENCE";
+            when others =>
+                assert false report "Unknown adapter fault type in CSV record"
+                    severity failure;
+                return "NA";
+        end case;
+    end function command_fault_type_text;
+
+    function logical_fault_type_text(value : fault_profile_t) return string is
+    begin
+        if value.delay_cycles > 0 then
+            if value.enabled = '1' and value.fault_type /= "00" then
+                return "COMBINED";
+            end if;
+            return "DELAYED_VALIDITY";
+        end if;
+
+        if value.enabled = '0' or value.fault_type = "00" then
+            return "NONE";
+        end if;
+
+        case value.fault_type is
+            when "01" => return "DATA_CORRUPTION";
+            when "10" => return "VALID_SUPPRESSION";
+            when "11" => return "STALE_SEQUENCE";
+            when others =>
+                assert false report "Unknown logical fault type in CSV record"
+                    severity failure;
+                return "NA";
+        end case;
+    end function logical_fault_type_text;
+
+    function event_has_state_snapshot(value : instrumentation_event_kind_t)
+        return boolean is
+    begin
+        return value = EVENT_ISOLATION_TRANSITION or
+               value = EVENT_PROMOTION_TRANSITION or
+               value = EVENT_MODE_TRANSITION or
+               value = EVENT_RESET_ASSERTED or
+               value = EVENT_RESET_DEASSERTED;
+    end function event_has_state_snapshot;
 
     function triplex_outlier_quality(
         prior_outlier_count : natural
@@ -1668,6 +2034,9 @@ begin
     end process instrumentation_settle;
 
     instrumentation_monitor : process
+        file transactions_output : text;
+        file replica_records_output : text;
+        file events_output : text;
         variable cycle_counter                 : natural := 0;
         variable cycle_started                 : boolean := false;
         variable previous_cycle                : natural := 0;
@@ -1747,7 +2116,22 @@ begin
         variable rising_edge_seen              : boolean := false;
         variable monitor_finished              : boolean := false;
         variable any_event_fault               : boolean := false;
+        variable transactions_open_status      : file_open_status;
+        variable replica_records_open_status   : file_open_status;
+        variable events_open_status            : file_open_status;
+        variable output_line                   : line;
+        variable first_output_field            : boolean := true;
+        variable output_transaction            : transaction_record_t;
+        variable output_replica                : replica_record_t;
+        variable output_event                  : instrumentation_event_t;
+        variable output_fault_profile          : fault_profile_t;
     begin
+        assert OUTPUT_DIRECTORY'length = 0 or
+               (RUN_ID'length > 0 and PROFILE_ID'length > 0 and
+                SCENARIO_ID'length > 0)
+            report "CSV output requires non-empty run, profile, and scenario IDs"
+            severity failure;
+
         initialize_event(
             working_event,
             EVENT_RUN_START,
@@ -2022,6 +2406,8 @@ begin
                                     replica_index;
                                 fault_lifecycle(lane_fault_id).activation_count := 1;
                                 fault_lifecycle(lane_fault_id).termination_count := 0;
+                                fault_lifecycle(lane_fault_id).activation_profile_loaded :=
+                                    false;
                                 fault_episodes(replica_index).active := true;
                                 fault_episodes(replica_index).event_id := lane_fault_id;
                                 fault_episodes(replica_index).profile :=
@@ -2848,6 +3234,802 @@ begin
                         report "Fault event activation or termination count is invalid"
                         severity failure;
                 end loop;
+
+                if OUTPUT_DIRECTORY'length > 0 then
+                    assert not post_edge_pending and not close_post_pending
+                        report "CSV output reached run end before edge sampling settled"
+                        severity failure;
+
+                    for fault_event_id in 1 to next_fault_event_id loop
+                        fault_lifecycle(fault_event_id).activation_profile_loaded :=
+                            false;
+                    end loop;
+                    for event_index in 1 to event_record_count loop
+                        if event_records(event_index).event_kind =
+                               EVENT_FAULT_ACTIVATION then
+                            lane_fault_id :=
+                                event_records(event_index).fault_event_id;
+                            assert lane_fault_id > 0 and
+                                   lane_fault_id <= next_fault_event_id and
+                                   not fault_lifecycle(lane_fault_id).
+                                       activation_profile_loaded
+                                report "Fault activation profile lookup is invalid"
+                                severity failure;
+                            fault_lifecycle(lane_fault_id).activation_profile :=
+                                event_records(event_index).fault_profile;
+                            fault_lifecycle(lane_fault_id).
+                                activation_profile_loaded := true;
+                        end if;
+                    end loop;
+                    for fault_event_id in 1 to next_fault_event_id loop
+                        assert fault_lifecycle(fault_event_id).
+                                   activation_profile_loaded
+                            report "Fault event has no activation profile for CSV output"
+                            severity failure;
+                    end loop;
+
+                    file_open(
+                        transactions_open_status,
+                        transactions_output,
+                        OUTPUT_DIRECTORY & "/transactions.csv",
+                        write_mode
+                    );
+                    assert transactions_open_status = open_ok
+                        report "Unable to open transactions.csv for writing"
+                        severity failure;
+                    file_open(
+                        replica_records_open_status,
+                        replica_records_output,
+                        OUTPUT_DIRECTORY & "/replica_records.csv",
+                        write_mode
+                    );
+                    assert replica_records_open_status = open_ok
+                        report "Unable to open replica_records.csv for writing"
+                        severity failure;
+                    file_open(
+                        events_open_status,
+                        events_output,
+                        OUTPUT_DIRECTORY & "/events.csv",
+                        write_mode
+                    );
+                    assert events_open_status = open_ok
+                        report "Unable to open events.csv for writing"
+                        severity failure;
+
+                    write(
+                        output_line,
+                        string'("run_id,profile_id,scenario_id,transaction_index,request_sequence_id,accepted_cycle,accepted_sample,golden_result,response_produced,response_production_cycle,response_handshake,response_handshake_cycle,response_sequence_id,result_valid,result_data,result_quality,diagnostic_event,outlier_id_valid,outlier_id,transaction_close_cycle,pre_close_mode,post_close_mode,pre_close_active_mask,post_close_active_mask,pre_close_suspect_mask,post_close_suspect_mask,pre_close_isolated_mask,post_close_isolated_mask,pre_close_standby_ready,post_close_standby_ready,reset_aborted,reset_abort_cycle,transaction_terminal_status")
+                    );
+                    writeline(transactions_output, output_line);
+                    write(
+                        output_line,
+                        string'("run_id,profile_id,scenario_id,fault_event_id,transaction_index,request_sequence_id,replica_id,replica_present,commanded_fault_type,commanded_fault_enabled,commanded_data_xor_mask,commanded_sequence_xor_mask,commanded_delay_cycles,raw_record_valid,raw_sequence_id,raw_data,adapted_record_valid,adapted_sequence_id,adapted_data,record_sample_cycle,adapted_valid_assert_cycle")
+                    );
+                    writeline(replica_records_output, output_line);
+                    write(
+                        output_line,
+                        string'("run_id,observation_id,fault_event_id,event_index,cycle_index,simulation_time,edge_phase,transaction_index,event_type,replica_id,fault_type,reported_outlier_id,response_sequence_id,mode_before,mode_after,active_mask_before,active_mask_after,suspect_mask_before,suspect_mask_after,isolated_mask_before,isolated_mask_after,detail_code")
+                    );
+                    writeline(events_output, output_line);
+
+                    for transaction_index in 1 to transaction_record_count loop
+                        output_transaction := transactions(transaction_index);
+                        first_output_field := true;
+                        append_csv_field(output_line, first_output_field, RUN_ID);
+                        append_csv_field(output_line, first_output_field, PROFILE_ID);
+                        append_csv_field(output_line, first_output_field, SCENARIO_ID);
+                        append_csv_field(
+                            output_line,
+                            first_output_field,
+                            decimal_text(output_transaction.transaction_index)
+                        );
+                        append_csv_field(
+                            output_line,
+                            first_output_field,
+                            hex16_text(output_transaction.request_sequence_id)
+                        );
+                        append_csv_field(
+                            output_line,
+                            first_output_field,
+                            decimal_text(output_transaction.accepted_cycle)
+                        );
+                        append_csv_field(
+                            output_line,
+                            first_output_field,
+                            hex16_text(output_transaction.accepted_sample)
+                        );
+                        append_csv_field(
+                            output_line,
+                            first_output_field,
+                            hex16_text(output_transaction.golden_result_value)
+                        );
+                        append_csv_field(
+                            output_line,
+                            first_output_field,
+                            boolean_text(output_transaction.response_produced)
+                        );
+                        if output_transaction.response_produced then
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                decimal_text(
+                                    output_transaction.response_production_cycle
+                                )
+                            );
+                        else
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                "NA"
+                            );
+                        end if;
+                        append_csv_field(
+                            output_line,
+                            first_output_field,
+                            boolean_text(output_transaction.response_handshake)
+                        );
+                        if output_transaction.response_handshake then
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                decimal_text(
+                                    output_transaction.response_handshake_cycle
+                                )
+                            );
+                        else
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                "NA"
+                            );
+                        end if;
+                        if output_transaction.response_produced then
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                hex16_text(
+                                    output_transaction.response_sequence_id
+                                )
+                            );
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                bit_text(output_transaction.result_valid_value)
+                            );
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                hex16_text(output_transaction.result_data_value)
+                            );
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                quality_text(
+                                    output_transaction.result_quality_value
+                                )
+                            );
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                bit_text(
+                                    output_transaction.diagnostic_event_value
+                                )
+                            );
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                bit_text(output_transaction.outlier_id_valid_value)
+                            );
+                            if output_transaction.outlier_id_valid_value = '1' then
+                                append_csv_field(
+                                    output_line,
+                                    first_output_field,
+                                    binary_text(output_transaction.outlier_id_value)
+                                );
+                            else
+                                append_csv_field(
+                                    output_line,
+                                    first_output_field,
+                                    "NA"
+                                );
+                            end if;
+                        else
+                            for response_field_index in 1 to 7 loop
+                                append_csv_field(
+                                    output_line,
+                                    first_output_field,
+                                    "NA"
+                                );
+                            end loop;
+                        end if;
+                        if output_transaction.close_observed then
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                decimal_text(output_transaction.close_cycle)
+                            );
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                mode_text(output_transaction.pre_close_mode)
+                            );
+                        else
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                "NA"
+                            );
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                "NA"
+                            );
+                        end if;
+                        if output_transaction.post_close_captured then
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                mode_text(output_transaction.post_close_mode)
+                            );
+                        else
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                "NA"
+                            );
+                        end if;
+                        if output_transaction.close_observed then
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                binary_text(
+                                    output_transaction.pre_close_active_mask
+                                )
+                            );
+                        else
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                "NA"
+                            );
+                        end if;
+                        if output_transaction.post_close_captured then
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                binary_text(
+                                    output_transaction.post_close_active_mask
+                                )
+                            );
+                        else
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                "NA"
+                            );
+                        end if;
+                        if output_transaction.close_observed then
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                binary_text(
+                                    output_transaction.pre_close_suspect_mask
+                                )
+                            );
+                        else
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                "NA"
+                            );
+                        end if;
+                        if output_transaction.post_close_captured then
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                binary_text(
+                                    output_transaction.post_close_suspect_mask
+                                )
+                            );
+                        else
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                "NA"
+                            );
+                        end if;
+                        if output_transaction.close_observed then
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                binary_text(
+                                    output_transaction.pre_close_isolated_mask
+                                )
+                            );
+                        else
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                "NA"
+                            );
+                        end if;
+                        if output_transaction.post_close_captured then
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                binary_text(
+                                    output_transaction.post_close_isolated_mask
+                                )
+                            );
+                        else
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                "NA"
+                            );
+                        end if;
+                        if output_transaction.close_observed then
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                bit_text(
+                                    output_transaction.pre_close_standby_ready
+                                )
+                            );
+                        else
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                "NA"
+                            );
+                        end if;
+                        if output_transaction.post_close_captured then
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                bit_text(
+                                    output_transaction.post_close_standby_ready
+                                )
+                            );
+                        else
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                "NA"
+                            );
+                        end if;
+                        append_csv_field(
+                            output_line,
+                            first_output_field,
+                            boolean_text(output_transaction.reset_aborted)
+                        );
+                        if output_transaction.reset_aborted then
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                decimal_text(
+                                    output_transaction.reset_abort_cycle
+                                )
+                            );
+                        else
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                "NA"
+                            );
+                        end if;
+                        append_csv_field(
+                            output_line,
+                            first_output_field,
+                            terminal_status_text(
+                                output_transaction.terminal_status
+                            )
+                        );
+                        assert not first_output_field
+                            report "Transaction CSV row has no fields"
+                            severity failure;
+                        writeline(transactions_output, output_line);
+                    end loop;
+
+                    for transaction_index in 1 to transaction_record_count loop
+                        for replica_index in replica_index_t loop
+                            output_replica :=
+                                replica_records(transaction_index, replica_index);
+                            first_output_field := true;
+                            append_csv_field(output_line, first_output_field, RUN_ID);
+                            append_csv_field(output_line, first_output_field, PROFILE_ID);
+                            append_csv_field(output_line, first_output_field, SCENARIO_ID);
+                            if output_replica.fault_event_id = 0 then
+                                append_csv_field(
+                                    output_line,
+                                    first_output_field,
+                                    "NA"
+                                );
+                            else
+                                append_csv_field(
+                                    output_line,
+                                    first_output_field,
+                                    identifier_text("FE", output_replica.fault_event_id)
+                                );
+                            end if;
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                decimal_text(output_replica.transaction_index)
+                            );
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                hex16_text(output_replica.request_sequence_id)
+                            );
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                replica_text(output_replica.replica_index)
+                            );
+                            append_csv_field(output_line, first_output_field, "1");
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                command_fault_type_text(
+                                    output_replica.commanded_profile.fault_type
+                                )
+                            );
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                bit_text(output_replica.commanded_profile.enabled)
+                            );
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                hex16_text(
+                                    output_replica.commanded_profile.data_xor_mask
+                                )
+                            );
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                hex16_text(
+                                    output_replica.commanded_profile.sequence_xor_mask
+                                )
+                            );
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                decimal_text(
+                                    output_replica.commanded_profile.delay_cycles
+                                )
+                            );
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                bit_text(output_replica.raw_record.valid)
+                            );
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                hex16_text(output_replica.raw_record.sequence_id)
+                            );
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                hex16_text(output_replica.raw_record.data)
+                            );
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                bit_text(output_replica.adapted_record.valid)
+                            );
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                hex16_text(
+                                    output_replica.adapted_record.sequence_id
+                                )
+                            );
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                hex16_text(output_replica.adapted_record.data)
+                            );
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                decimal_text(output_replica.record_sample_cycle)
+                            );
+                            if output_replica.adapted_valid_asserted then
+                                append_csv_field(
+                                    output_line,
+                                    first_output_field,
+                                    decimal_text(
+                                        output_replica.adapted_valid_assert_cycle
+                                    )
+                                );
+                            else
+                                append_csv_field(
+                                    output_line,
+                                    first_output_field,
+                                    "NA"
+                                );
+                            end if;
+                            assert not first_output_field
+                                report "Replica CSV row has no fields"
+                                severity failure;
+                            writeline(replica_records_output, output_line);
+                        end loop;
+                    end loop;
+
+                    for event_index in 1 to event_record_count loop
+                        output_event := event_records(event_index);
+                        if output_event.fault_event_id = 0 then
+                            output_fault_profile := NORMAL_FAULT_PROFILE;
+                        else
+                            assert output_event.fault_event_id <=
+                                       next_fault_event_id and
+                                   fault_lifecycle(
+                                       output_event.fault_event_id
+                                   ).activation_profile_loaded
+                                report "Event references an unknown fault episode"
+                                severity failure;
+                            output_fault_profile :=
+                                fault_lifecycle(
+                                    output_event.fault_event_id
+                                ).activation_profile;
+                        end if;
+                        first_output_field := true;
+                        append_csv_field(output_line, first_output_field, RUN_ID);
+                        append_csv_field(
+                            output_line,
+                            first_output_field,
+                            identifier_text("OB", output_event.observation_id)
+                        );
+                        if output_event.fault_event_id = 0 then
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                "NA"
+                            );
+                        else
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                identifier_text("FE", output_event.fault_event_id)
+                            );
+                        end if;
+                        append_csv_field(
+                            output_line,
+                            first_output_field,
+                            decimal_text(output_event.event_index)
+                        );
+                        append_csv_field(
+                            output_line,
+                            first_output_field,
+                            decimal_text(output_event.cycle_index)
+                        );
+                        append_csv_field(
+                            output_line,
+                            first_output_field,
+                            time'image(output_event.simulation_time)
+                        );
+                        append_csv_field(
+                            output_line,
+                            first_output_field,
+                            edge_phase_text(output_event.edge_phase)
+                        );
+                        if output_event.transaction_index = 0 then
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                "NA"
+                            );
+                        else
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                decimal_text(output_event.transaction_index)
+                            );
+                        end if;
+                        append_csv_field(
+                            output_line,
+                            first_output_field,
+                            event_type_text(output_event.event_kind)
+                        );
+                        append_csv_field(
+                            output_line,
+                            first_output_field,
+                            replica_text(output_event.replica_index)
+                        );
+                        if output_event.fault_event_id = 0 then
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                "NA"
+                            );
+                        else
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                logical_fault_type_text(output_fault_profile)
+                            );
+                        end if;
+                        if output_event.event_kind = EVENT_OUTLIER_REPORTED then
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                binary_text(output_event.reported_outlier_id)
+                            );
+                        else
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                "NA"
+                            );
+                        end if;
+                        if output_event.event_kind = EVENT_RESPONSE_PRODUCTION or
+                           output_event.event_kind = EVENT_RESPONSE_HANDSHAKE or
+                           output_event.event_kind = EVENT_DIAGNOSTIC or
+                           output_event.event_kind = EVENT_OUTLIER_REPORTED then
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                hex16_text(output_event.response_sequence_id)
+                            );
+                        else
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                "NA"
+                            );
+                        end if;
+                        if event_has_state_snapshot(output_event.event_kind) then
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                mode_text(
+                                    output_event.mode_before,
+                                    output_event.event_kind =
+                                        EVENT_MODE_TRANSITION and
+                                    output_event.cycle_index = 0
+                                )
+                            );
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                mode_text(output_event.mode_after)
+                            );
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                binary_text(
+                                    output_event.active_mask_before,
+                                    output_event.event_kind =
+                                        EVENT_MODE_TRANSITION and
+                                    output_event.cycle_index = 0
+                                )
+                            );
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                binary_text(output_event.active_mask_after)
+                            );
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                binary_text(
+                                    output_event.suspect_mask_before,
+                                    output_event.event_kind =
+                                        EVENT_MODE_TRANSITION and
+                                    output_event.cycle_index = 0
+                                )
+                            );
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                binary_text(output_event.suspect_mask_after)
+                            );
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                binary_text(
+                                    output_event.isolated_mask_before,
+                                    output_event.event_kind =
+                                        EVENT_MODE_TRANSITION and
+                                    output_event.cycle_index = 0
+                                )
+                            );
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                binary_text(output_event.isolated_mask_after)
+                            );
+                        else
+                            for state_field_index in 1 to 8 loop
+                                append_csv_field(
+                                    output_line,
+                                    first_output_field,
+                                    "NA"
+                                );
+                            end loop;
+                        end if;
+
+                        if output_event.event_kind = EVENT_FAULT_ACTIVATION and
+                           output_fault_profile.delay_cycles > 0 then
+                            if output_fault_profile.enabled = '1' and
+                               output_fault_profile.fault_type /= "00" then
+                                append_csv_field(
+                                    output_line,
+                                    first_output_field,
+                                    "COMBINED_CONTROL"
+                                );
+                            else
+                                append_csv_field(
+                                    output_line,
+                                    first_output_field,
+                                    "DELAY_ONLY"
+                                );
+                            end if;
+                        elsif output_event.event_kind = EVENT_RESET_ABORT then
+                            assert output_event.transaction_index > 0 and
+                                   output_event.transaction_index <=
+                                       transaction_record_count
+                                report "Reset-abort event has no transaction record"
+                                severity failure;
+                            if transactions(
+                                   output_event.transaction_index
+                               ).response_produced then
+                                append_csv_field(
+                                    output_line,
+                                    first_output_field,
+                                    "RESET_AFTER_PRODUCTION"
+                                );
+                            else
+                                append_csv_field(
+                                    output_line,
+                                    first_output_field,
+                                    "RESET_BEFORE_PRODUCTION"
+                                );
+                            end if;
+                        elsif (output_event.event_kind =
+                                   EVENT_ISOLATION_TRANSITION or
+                               output_event.event_kind =
+                                   EVENT_PROMOTION_TRANSITION or
+                               output_event.event_kind =
+                                   EVENT_MODE_TRANSITION) and
+                              output_event.mode_before /=
+                                  output_event.mode_after and
+                              output_event.mode_before /= "UUUU" and
+                              output_event.active_mask_before /= "UUUU" and
+                              output_event.suspect_mask_before /= "UUUU" and
+                              output_event.isolated_mask_before /= "UUUU" and
+                              (output_event.active_mask_before /=
+                                   output_event.active_mask_after or
+                               output_event.suspect_mask_before /=
+                                   output_event.suspect_mask_after or
+                               output_event.isolated_mask_before /=
+                                   output_event.isolated_mask_after) then
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                "MODE_AND_MASK_CHANGED"
+                            );
+                        else
+                            append_csv_field(
+                                output_line,
+                                first_output_field,
+                                "NA"
+                            );
+                        end if;
+                        assert not first_output_field
+                            report "Event CSV row has no fields"
+                            severity failure;
+                        writeline(events_output, output_line);
+                    end loop;
+
+                    file_close(transactions_output);
+                    file_close(replica_records_output);
+                    file_close(events_output);
+                end if;
                 monitor_finished := true;
             end if;
         end loop;
