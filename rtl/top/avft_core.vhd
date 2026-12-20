@@ -57,11 +57,10 @@ end entity avft_core;
 
 architecture structural of avft_core is
     signal transaction_pending : std_logic;
-    signal collection_active   : std_logic;
     signal transaction_close   : std_logic;
     signal captured_sequence_id_internal : std_logic_vector(15 downto 0);
 
-    -- Shared transaction-scoped validity for the voter and future standby qualifier.
+    -- Shared transaction-scoped validity for the voter and standby qualifier.
     signal replica_a_valid_for_consumers : std_logic;
     signal replica_b_valid_for_consumers : std_logic;
     signal replica_c_valid_for_consumers : std_logic;
@@ -74,11 +73,11 @@ architecture structural of avft_core is
     signal suspect_replica_mask_internal : std_logic_vector(3 downto 0);
     signal isolated_replica_mask_internal : std_logic_vector(3 downto 0);
 
-    -- Voter diagnostics feed management/monitoring; outlier response fields remain future.
+    ---- Voter outlier diagnostics feed Management Unit, Mismatch Monitor, and Response Supervisor.
     signal voter_outlier_id_valid : std_logic;
     signal voter_outlier_id       : std_logic_vector(1 downto 0);
 
-    -- Mismatch Monitor look-ahead feeds management and the future Response Supervisor.
+    -- -- Mismatch Monitor look-ahead feeds Management Unit and Response Supervisor.
     signal isolation_request_internal    : std_logic;
     signal isolation_replica_id_internal : std_logic_vector(1 downto 0);
     signal triplex_transaction_close_internal : std_logic;
@@ -86,7 +85,7 @@ architecture structural of avft_core is
     -- Shared with the Management Unit and Standby Qualifier.
     signal qualification_enable_internal : std_logic;
 
-    -- Qualifier look-ahead feeds the Management Unit and future Response Supervisor.
+    -- -- Standby Qualifier look-ahead feeds Management Unit and Response Supervisor.
     signal promotion_request_internal : std_logic;
 
     -- Response Supervisor input record from the Active-Set Voter.
@@ -136,7 +135,7 @@ begin
             captured_sample_data => captured_sample_data,
             captured_sequence_id => captured_sequence_id_internal,
             transaction_pending  => transaction_pending,
-            collection_active    => collection_active,
+            collection_active    => open,
             transaction_close    => transaction_close
         );
 
