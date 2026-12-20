@@ -1,0 +1,480 @@
+library ieee;
+use ieee.std_logic_1164.all;
+use ieee.numeric_std.all;
+use work.avft_types_pkg.all;
+
+entity tb_avft_core is
+    generic (
+        CAL_OFFSET                   : natural range 0 to 65535 := 16;
+        LANE_RESPONSE_TIMEOUT_CYCLES : positive := 2;
+        MISMATCH_PERSISTENCE         : positive := 2;
+        STANDBY_QUALIFY_SAMPLES      : positive := 3
+    );
+end entity tb_avft_core;
+
+architecture test of tb_avft_core is
+    signal clk             : std_logic := '0';
+    signal rst_n           : std_logic := '0';
+    signal simulation_done : std_logic := '0';
+
+    signal sample_valid       : std_logic := '0';
+    signal sample_ready       : std_logic;
+    signal sample_data        : std_logic_vector(15 downto 0) := (others => '0');
+    signal sample_sequence_id : std_logic_vector(15 downto 0) := (others => '0');
+    signal request_accept     : std_logic;
+
+    signal captured_sample_data : std_logic_vector(15 downto 0);
+    signal captured_sequence_id : std_logic_vector(15 downto 0);
+
+    signal raw_a_valid       : std_logic;
+    signal raw_a_sequence_id : std_logic_vector(15 downto 0);
+    signal raw_a_data        : std_logic_vector(15 downto 0);
+    signal raw_b_valid       : std_logic;
+    signal raw_b_sequence_id : std_logic_vector(15 downto 0);
+    signal raw_b_data        : std_logic_vector(15 downto 0);
+    signal raw_c_valid       : std_logic;
+    signal raw_c_sequence_id : std_logic_vector(15 downto 0);
+    signal raw_c_data        : std_logic_vector(15 downto 0);
+    signal raw_d_valid       : std_logic;
+    signal raw_d_sequence_id : std_logic_vector(15 downto 0);
+    signal raw_d_data        : std_logic_vector(15 downto 0);
+
+    signal adapter_a_valid       : std_logic;
+    signal adapter_a_sequence_id : std_logic_vector(15 downto 0);
+    signal adapter_a_data        : std_logic_vector(15 downto 0);
+    signal adapter_b_valid       : std_logic;
+    signal adapter_b_sequence_id : std_logic_vector(15 downto 0);
+    signal adapter_b_data        : std_logic_vector(15 downto 0);
+    signal adapter_c_valid       : std_logic;
+    signal adapter_c_sequence_id : std_logic_vector(15 downto 0);
+    signal adapter_c_data        : std_logic_vector(15 downto 0);
+    signal adapter_d_valid       : std_logic;
+    signal adapter_d_sequence_id : std_logic_vector(15 downto 0);
+    signal adapter_d_data        : std_logic_vector(15 downto 0);
+
+    signal fault_enable_a      : std_logic := '0';
+    signal fault_type_a        : std_logic_vector(1 downto 0) := "00";
+    signal data_xor_mask_a     : std_logic_vector(15 downto 0) := (others => '0');
+    signal sequence_xor_mask_a : std_logic_vector(15 downto 0) := (others => '0');
+    signal delay_cycles_a      : natural range 0 to 255 := 0;
+    signal fault_enable_b      : std_logic := '0';
+    signal fault_type_b        : std_logic_vector(1 downto 0) := "00";
+    signal data_xor_mask_b     : std_logic_vector(15 downto 0) := (others => '0');
+    signal sequence_xor_mask_b : std_logic_vector(15 downto 0) := (others => '0');
+    signal delay_cycles_b      : natural range 0 to 255 := 0;
+    signal fault_enable_c      : std_logic := '0';
+    signal fault_type_c        : std_logic_vector(1 downto 0) := "00";
+    signal data_xor_mask_c     : std_logic_vector(15 downto 0) := (others => '0');
+    signal sequence_xor_mask_c : std_logic_vector(15 downto 0) := (others => '0');
+    signal delay_cycles_c      : natural range 0 to 255 := 0;
+    signal fault_enable_d      : std_logic := '0';
+    signal fault_type_d        : std_logic_vector(1 downto 0) := "00";
+    signal data_xor_mask_d     : std_logic_vector(15 downto 0) := (others => '0');
+    signal sequence_xor_mask_d : std_logic_vector(15 downto 0) := (others => '0');
+    signal delay_cycles_d      : natural range 0 to 255 := 0;
+
+    signal response_valid       : std_logic;
+    signal response_ready       : std_logic := '0';
+    signal response_sequence_id : std_logic_vector(15 downto 0);
+    signal result_valid         : std_logic;
+    signal result_data          : std_logic_vector(15 downto 0);
+    signal result_quality       : result_quality_t;
+    signal diagnostic_event     : std_logic;
+    signal outlier_id_valid_out : std_logic;
+    signal outlier_id_out       : std_logic_vector(1 downto 0);
+
+    signal system_mode           : system_mode_t;
+    signal active_replica_mask   : std_logic_vector(3 downto 0);
+    signal suspect_replica_mask  : std_logic_vector(3 downto 0);
+    signal isolated_replica_mask : std_logic_vector(3 downto 0);
+    signal standby_ready         : std_logic;
+
+    function golden_result(
+        sample_value : std_logic_vector(15 downto 0);
+        offset_value : natural
+    ) return std_logic_vector is
+        variable total : integer;
+    begin
+        total := to_integer(unsigned(sample_value)) + integer(offset_value);
+        if total > 65535 then
+            total := 65535;
+        end if;
+        return std_logic_vector(to_unsigned(total, 16));
+    end function golden_result;
+begin
+    request_accept <= sample_valid and sample_ready;
+
+    clock_generation : process
+    begin
+        while simulation_done = '0' loop
+            wait for 5 ns;
+            exit when simulation_done = '1';
+            clk <= not clk;
+        end loop;
+        wait;
+    end process clock_generation;
+
+    u_avft_core : entity work.avft_core
+        generic map (
+            LANE_RESPONSE_TIMEOUT_CYCLES => LANE_RESPONSE_TIMEOUT_CYCLES,
+            MISMATCH_PERSISTENCE         => MISMATCH_PERSISTENCE,
+            STANDBY_QUALIFY_SAMPLES      => STANDBY_QUALIFY_SAMPLES
+        )
+        port map (
+            clk                    => clk,
+            rst_n                  => rst_n,
+            sample_valid           => sample_valid,
+            sample_ready           => sample_ready,
+            sample_data            => sample_data,
+            sample_sequence_id     => sample_sequence_id,
+            captured_sample_data   => captured_sample_data,
+            captured_sequence_id   => captured_sequence_id,
+            replica_a_valid        => adapter_a_valid,
+            replica_a_sequence_id  => adapter_a_sequence_id,
+            replica_a_data         => adapter_a_data,
+            replica_b_valid        => adapter_b_valid,
+            replica_b_sequence_id  => adapter_b_sequence_id,
+            replica_b_data         => adapter_b_data,
+            replica_c_valid        => adapter_c_valid,
+            replica_c_sequence_id  => adapter_c_sequence_id,
+            replica_c_data         => adapter_c_data,
+            replica_d_valid        => adapter_d_valid,
+            replica_d_sequence_id  => adapter_d_sequence_id,
+            replica_d_data         => adapter_d_data,
+            response_valid         => response_valid,
+            response_ready         => response_ready,
+            response_sequence_id   => response_sequence_id,
+            result_valid           => result_valid,
+            result_data            => result_data,
+            result_quality         => result_quality,
+            diagnostic_event       => diagnostic_event,
+            outlier_id_valid_out   => outlier_id_valid_out,
+            outlier_id_out         => outlier_id_out,
+            system_mode            => system_mode,
+            active_replica_mask    => active_replica_mask,
+            suspect_replica_mask   => suspect_replica_mask,
+            isolated_replica_mask => isolated_replica_mask,
+            standby_ready          => standby_ready
+        );
+
+    u_processing_replica_a : entity work.processing_replica
+        generic map (CAL_OFFSET => CAL_OFFSET)
+        port map (
+            sample_data         => captured_sample_data,
+            sample_sequence_id  => captured_sequence_id,
+            replica_valid       => raw_a_valid,
+            replica_sequence_id => raw_a_sequence_id,
+            replica_data        => raw_a_data
+        );
+
+    u_processing_replica_b : entity work.processing_replica
+        generic map (CAL_OFFSET => CAL_OFFSET)
+        port map (
+            sample_data         => captured_sample_data,
+            sample_sequence_id  => captured_sequence_id,
+            replica_valid       => raw_b_valid,
+            replica_sequence_id => raw_b_sequence_id,
+            replica_data        => raw_b_data
+        );
+
+    u_processing_replica_c : entity work.processing_replica
+        generic map (CAL_OFFSET => CAL_OFFSET)
+        port map (
+            sample_data         => captured_sample_data,
+            sample_sequence_id  => captured_sequence_id,
+            replica_valid       => raw_c_valid,
+            replica_sequence_id => raw_c_sequence_id,
+            replica_data        => raw_c_data
+        );
+
+    u_processing_replica_d : entity work.processing_replica
+        generic map (CAL_OFFSET => CAL_OFFSET)
+        port map (
+            sample_data         => captured_sample_data,
+            sample_sequence_id  => captured_sequence_id,
+            replica_valid       => raw_d_valid,
+            replica_sequence_id => raw_d_sequence_id,
+            replica_data        => raw_d_data
+        );
+
+    u_fault_adapter_a : entity work.tb_record_fault_adapter
+        port map (
+            clk                 => clk,
+            rst_n               => rst_n,
+            request_accept      => request_accept,
+            raw_valid           => raw_a_valid,
+            raw_sequence_id     => raw_a_sequence_id,
+            raw_data            => raw_a_data,
+            fault_enable        => fault_enable_a,
+            fault_type          => fault_type_a,
+            data_xor_mask       => data_xor_mask_a,
+            sequence_xor_mask   => sequence_xor_mask_a,
+            delay_cycles        => delay_cycles_a,
+            adapted_valid       => adapter_a_valid,
+            adapted_sequence_id => adapter_a_sequence_id,
+            adapted_data        => adapter_a_data
+        );
+
+    u_fault_adapter_b : entity work.tb_record_fault_adapter
+        port map (
+            clk                 => clk,
+            rst_n               => rst_n,
+            request_accept      => request_accept,
+            raw_valid           => raw_b_valid,
+            raw_sequence_id     => raw_b_sequence_id,
+            raw_data            => raw_b_data,
+            fault_enable        => fault_enable_b,
+            fault_type          => fault_type_b,
+            data_xor_mask       => data_xor_mask_b,
+            sequence_xor_mask   => sequence_xor_mask_b,
+            delay_cycles        => delay_cycles_b,
+            adapted_valid       => adapter_b_valid,
+            adapted_sequence_id => adapter_b_sequence_id,
+            adapted_data        => adapter_b_data
+        );
+
+    u_fault_adapter_c : entity work.tb_record_fault_adapter
+        port map (
+            clk                 => clk,
+            rst_n               => rst_n,
+            request_accept      => request_accept,
+            raw_valid           => raw_c_valid,
+            raw_sequence_id     => raw_c_sequence_id,
+            raw_data            => raw_c_data,
+            fault_enable        => fault_enable_c,
+            fault_type          => fault_type_c,
+            data_xor_mask       => data_xor_mask_c,
+            sequence_xor_mask   => sequence_xor_mask_c,
+            delay_cycles        => delay_cycles_c,
+            adapted_valid       => adapter_c_valid,
+            adapted_sequence_id => adapter_c_sequence_id,
+            adapted_data        => adapter_c_data
+        );
+
+    u_fault_adapter_d : entity work.tb_record_fault_adapter
+        port map (
+            clk                 => clk,
+            rst_n               => rst_n,
+            request_accept      => request_accept,
+            raw_valid           => raw_d_valid,
+            raw_sequence_id     => raw_d_sequence_id,
+            raw_data            => raw_d_data,
+            fault_enable        => fault_enable_d,
+            fault_type          => fault_type_d,
+            data_xor_mask       => data_xor_mask_d,
+            sequence_xor_mask   => sequence_xor_mask_d,
+            delay_cycles        => delay_cycles_d,
+            adapted_valid       => adapter_d_valid,
+            adapted_sequence_id => adapter_d_sequence_id,
+            adapted_data        => adapter_d_data
+        );
+
+    stimulus : process
+        variable mode_ready           : boolean;
+        variable response_seen        : boolean;
+        variable expected_data        : std_logic_vector(15 downto 0);
+        variable saved_sequence_id    : std_logic_vector(15 downto 0);
+        variable saved_result_valid   : std_logic;
+        variable saved_result_data    : std_logic_vector(15 downto 0);
+        variable saved_result_quality : result_quality_t;
+        variable saved_diagnostic     : std_logic;
+        variable saved_outlier_valid  : std_logic;
+        variable saved_outlier_id     : std_logic_vector(1 downto 0);
+        variable accepted_count       : natural := 0;
+        variable completed_count      : natural := 0;
+    begin
+        -- Phase A: reset and initialization.
+        rst_n <= '0';
+        sample_valid <= '0';
+        response_ready <= '0';
+        sample_data <= (others => '0');
+        sample_sequence_id <= (others => '0');
+
+        fault_enable_a <= '0';
+        fault_type_a <= "00";
+        data_xor_mask_a <= (others => '0');
+        sequence_xor_mask_a <= (others => '0');
+        delay_cycles_a <= 0;
+        fault_enable_b <= '0';
+        fault_type_b <= "00";
+        data_xor_mask_b <= (others => '0');
+        sequence_xor_mask_b <= (others => '0');
+        delay_cycles_b <= 0;
+        fault_enable_c <= '0';
+        fault_type_c <= "00";
+        data_xor_mask_c <= (others => '0');
+        sequence_xor_mask_c <= (others => '0');
+        delay_cycles_c <= 0;
+        fault_enable_d <= '0';
+        fault_type_d <= "00";
+        data_xor_mask_d <= (others => '0');
+        sequence_xor_mask_d <= (others => '0');
+        delay_cycles_d <= 0;
+
+        wait until rising_edge(clk);
+        wait for 1 ns;
+        assert sample_ready = '0'
+            report "sample_ready must be low during reset"
+            severity error;
+        assert captured_sample_data = x"0000" and
+               captured_sequence_id = x"0000"
+            report "captured request outputs were not reset to zero"
+            severity error;
+        assert response_valid = '0' and
+               response_sequence_id = x"0000" and
+               result_valid = '0' and
+               result_data = x"0000"
+            report "response state was not cleared by reset"
+            severity error;
+        assert result_quality = RESULT_QUALITY_NOMINAL and
+               diagnostic_event = '0' and
+               outlier_id_valid_out = '0' and
+               outlier_id_out = REPLICA_A_ID
+            report "response diagnostics or quality were not reset"
+            severity error;
+        assert system_mode = MODE_INITIALISING and
+               active_replica_mask = "0111" and
+               suspect_replica_mask = "0000" and
+               isolated_replica_mask = "0000" and
+               standby_ready = '0'
+            report "system status did not reset to the initial configuration"
+            severity error;
+
+        wait until falling_edge(clk);
+        rst_n <= '1';
+        mode_ready := false;
+        for wait_cycle in 1 to 3 loop
+            wait until rising_edge(clk);
+            wait for 1 ns;
+            if system_mode = MODE_TRIPLEX_NOMINAL then
+                mode_ready := true;
+                exit;
+            end if;
+        end loop;
+        assert mode_ready
+            report "system_mode did not reach TRIPLEX_NOMINAL after reset release"
+            severity error;
+        assert active_replica_mask = "0111" and
+               suspect_replica_mask = "0000" and
+               isolated_replica_mask = "0000"
+            report "initial triplex masks are incorrect"
+            severity error;
+        assert standby_ready = '0'
+            report "standby_ready must be low in initial triplex"
+            severity error;
+
+        -- Phase B: one nominal end-to-end transaction.
+        wait until falling_edge(clk);
+        assert sample_ready = '1'
+            report "producer is not ready before nominal request"
+            severity error;
+        sample_data <= x"FFF8";
+        sample_sequence_id <= x"3A71";
+        sample_valid <= '1';
+        wait until rising_edge(clk);
+        wait for 1 ns;
+        accepted_count := accepted_count + 1;
+        assert captured_sample_data = x"FFF8" and
+               captured_sequence_id = x"3A71"
+            report "accepted request was not captured correctly"
+            severity error;
+        assert sample_ready = '0'
+            report "sample_ready remained high with a transaction outstanding"
+            severity error;
+        sample_valid <= '0';
+
+        expected_data := golden_result(x"FFF8", CAL_OFFSET);
+        response_seen := false;
+        for response_wait_cycle in 1 to LANE_RESPONSE_TIMEOUT_CYCLES + 2 loop
+            wait until rising_edge(clk);
+            wait for 1 ns;
+            if response_valid = '1' then
+                response_seen := true;
+                exit;
+            end if;
+        end loop;
+        assert response_seen
+            report "timed out waiting for the nominal response"
+            severity error;
+
+        completed_count := completed_count + 1;
+        assert accepted_count = completed_count
+            report "nominal response scoreboard count does not match accepted requests"
+            severity error;
+        assert response_ready = '0'
+            report "response_ready must remain low while checking the response"
+            severity error;
+        assert result_valid = '1'
+            report "nominal response result_valid must be high"
+            severity error;
+        assert response_sequence_id = x"3A71"
+            report "response sequence ID does not match the request"
+            severity error;
+        assert result_data = expected_data
+            report "nominal result differs from the independent golden calculation"
+            severity error;
+        assert result_quality = RESULT_QUALITY_NOMINAL
+            report "nominal response quality is not NOMINAL"
+            severity error;
+        assert diagnostic_event = '0' and
+               outlier_id_valid_out = '0'
+            report "nominal response unexpectedly reported diagnostics"
+            severity error;
+        assert system_mode = MODE_TRIPLEX_NOMINAL and
+               active_replica_mask = "0111" and
+               suspect_replica_mask = "0000" and
+               isolated_replica_mask = "0000" and
+               standby_ready = '0'
+            report "nominal transaction changed system mode, masks, or standby_ready"
+            severity error;
+        assert sample_ready = '0'
+            report "sample_ready must remain low while the response is outstanding"
+            severity error;
+
+        saved_sequence_id := response_sequence_id;
+        saved_result_valid := result_valid;
+        saved_result_data := result_data;
+        saved_result_quality := result_quality;
+        saved_diagnostic := diagnostic_event;
+        saved_outlier_valid := outlier_id_valid_out;
+        saved_outlier_id := outlier_id_out;
+
+        -- Phase C: response backpressure and later retirement handshake.
+        for held_cycle in 1 to 2 loop
+            wait until rising_edge(clk);
+            wait for 1 ns;
+            assert response_valid = '1' and
+                   response_sequence_id = saved_sequence_id and
+                   result_valid = saved_result_valid and
+                   result_data = saved_result_data and
+                   result_quality = saved_result_quality and
+                   diagnostic_event = saved_diagnostic and
+                   outlier_id_valid_out = saved_outlier_valid and
+                   outlier_id_out = saved_outlier_id
+                report "response fields changed during backpressure"
+                severity error;
+            assert sample_ready = '0' and response_ready = '0'
+                report "handshake outputs changed during response backpressure"
+                severity error;
+        end loop;
+
+        wait until falling_edge(clk);
+        response_ready <= '1';
+        wait until rising_edge(clk);
+        wait for 1 ns;
+        assert response_valid = '0'
+            report "response_valid did not clear after response consumption"
+            severity error;
+        assert sample_ready = '1'
+            report "transaction controller did not return to an available state"
+            severity error;
+        response_ready <= '0';
+        assert accepted_count = completed_count
+            report "nominal integration test did not retire exactly one response"
+            severity error;
+
+        report "AVFT CORE PHASE 1 INTEGRATION TESTS PASSED" severity note;
+        simulation_done <= '1';
+        wait;
+    end process stimulus;
+end architecture test;
