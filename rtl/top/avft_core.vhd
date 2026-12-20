@@ -89,15 +89,16 @@ architecture structural of avft_core is
     -- Qualifier look-ahead feeds the Management Unit and future Response Supervisor.
     signal promotion_request_internal : std_logic;
 
-    -- Future Response Supervisor connections.
+    -- Response Supervisor input record from the Active-Set Voter.
     signal selected_result_valid_internal        : std_logic;
     signal selected_result_sequence_id_internal  : std_logic_vector(15 downto 0);
     signal selected_result_data_internal         : std_logic_vector(15 downto 0);
 
-    -- Pending Response Supervisor integration: driven by its response_valid output.
+    -- Shared response-valid indication; also retires the Transaction Controller.
     signal response_valid_from_supervisor : std_logic;
 begin
     captured_sequence_id <= captured_sequence_id_internal;
+    response_valid <= response_valid_from_supervisor;
     system_mode <= system_mode_internal;
     active_replica_mask <= active_replica_mask_internal;
     suspect_replica_mask <= suspect_replica_mask_internal;
@@ -225,5 +226,30 @@ begin
             suspect_replica_mask         => suspect_replica_mask_internal,
             isolated_replica_mask        => isolated_replica_mask_internal,
             standby_ready                => standby_ready
+        );
+
+    u_response_supervisor : entity work.response_supervisor
+        port map (
+            clk                          => clk,
+            rst_n                        => rst_n,
+            transaction_close           => transaction_close,
+            transaction_sequence_id     => captured_sequence_id_internal,
+            selected_result_valid      => selected_result_valid_internal,
+            selected_result_sequence_id => selected_result_sequence_id_internal,
+            selected_result_data       => selected_result_data_internal,
+            current_system_mode        => system_mode_internal,
+            isolation_request          => isolation_request_internal,
+            promotion_request          => promotion_request_internal,
+            outlier_id_valid           => voter_outlier_id_valid,
+            outlier_id                 => voter_outlier_id,
+            response_ready             => response_ready,
+            response_valid             => response_valid_from_supervisor,
+            response_sequence_id       => response_sequence_id,
+            result_valid               => result_valid,
+            result_data                => result_data,
+            result_quality             => result_quality,
+            diagnostic_event           => diagnostic_event,
+            outlier_id_valid_out       => outlier_id_valid_out,
+            outlier_id_out             => outlier_id_out
         );
 end architecture structural;
