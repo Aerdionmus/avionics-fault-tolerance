@@ -1,0 +1,6 @@
+schema_version: 1
+profile_id: B1
+scenario_id: B1_DIRECTED_STATIC_TMR_SUITE
+cal_offset: 16
+parameters:
+  w: 2

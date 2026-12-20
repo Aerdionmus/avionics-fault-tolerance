@@ -13,6 +13,7 @@ vsim.wlf
 build/
 dist/
 results/tmp/
+verification/results/phase42/
 *.o
 *.cf
 

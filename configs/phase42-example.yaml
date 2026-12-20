@@ -1,0 +1,7 @@
+schema_version: 1
+profile_id: B2
+scenario_id: B2_DIRECTED_DIAGNOSIS_ISOLATION
+cal_offset: 16
+parameters:
+  w: 2
+  m: 2

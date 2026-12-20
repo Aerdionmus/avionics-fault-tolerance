@@ -1,0 +1,5 @@
+schema_version: 1
+profile_id: B0
+scenario_id: B0_DIRECTED_SINGLE_REPLICA
+cal_offset: 16
+parameters: {}
