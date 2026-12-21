@@ -1261,6 +1261,9 @@ begin
             );
             response_ready <= '0';
             wait for 1 ns;
+            if SENSITIVITY_ONLY then
+                observe_adapted_valid;
+            end if;
             assert response_valid = '0' and sample_ready = '1'
                 report "B1 response handshake did not release the transaction"
                 severity failure;
@@ -1334,6 +1337,13 @@ begin
                            replica_slot(transaction_count, 0)
                        ).adapted_valid_asserted
                     report "B1 sensitivity delayed response was not observed"
+                    severity failure;
+                assert replica_records(
+                           replica_slot(transaction_count, 0)
+                       ).adapted_valid_assert_cycle =
+                           transactions(transaction_count).accepted_cycle +
+                           delay_index
+                    report "B1 sensitivity adapted-valid cycle differs from its commanded delay"
                     severity failure;
                 submit_transaction(
                     std_logic_vector(to_unsigned(16#7608# + delay_index * 16, 16)),
