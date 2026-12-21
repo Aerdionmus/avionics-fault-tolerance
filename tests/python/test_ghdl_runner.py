@@ -176,13 +176,84 @@ class GhdlRunnerTests(unittest.TestCase):
         )
         self.assertTrue((result.run_directory / "ghdl_work").is_dir())
         self.assertEqual(metadata["assertion_failure_count"], 0)
+        self.assertFalse(metadata["sensitivity_only"])
+        self.assertEqual(metadata["output_row_counts"], {
+            "transactions.csv": 0,
+            "replica_records.csv": 0,
+            "events.csv": 0,
+        })
         self.assertEqual(len(metadata["compile_command"]), 13)
         top_index = metadata["run_command"].index("tb_b2_diagnosis_isolation")
         self.assertEqual(
             metadata["run_command"][top_index + 1],
             "--assert-level=error",
         )
+        self.assertFalse(
+            any(argument.startswith("-gSENSITIVITY_ONLY=") for argument in metadata["run_command"])
+        )
         self.assertTrue(all(kwargs["shell"] is False for _, kwargs in fake.calls))
+
+    def test_sensitivity_mode_adds_generic_and_records_parameters(self) -> None:
+        self.config_path.write_text(
+            "schema_version: 1\n"
+            "profile_id: B3\n"
+            "scenario_id: B3_SENSITIVITY\n"
+            "cal_offset: 16\n"
+            "sensitivity_only: true\n"
+            "parameters:\n"
+            "  lane_response_timeout_cycles: 2\n"
+            "  mismatch_persistence: 2\n"
+            "  standby_qualify_samples: 1\n",
+            encoding="utf-8",
+        )
+        result = self.run_with_fake(FakeProcessRunner(), "sensitivity-b3-q1")
+        metadata = json.loads(
+            (result.run_directory / "run_metadata.json").read_text()
+        )
+
+        self.assertEqual(result.status, "SUCCEEDED")
+        self.assertTrue(metadata["sensitivity_only"])
+        self.assertEqual(
+            {name: metadata[name] for name in ("W", "M", "Q", "CAL_OFFSET")},
+            {"W": 2, "M": 2, "Q": 1, "CAL_OFFSET": 16},
+        )
+        self.assertIn("-gSENSITIVITY_ONLY=true", metadata["run_command"])
+        self.assertEqual(
+            metadata["vhdl_generics"]["SENSITIVITY_ONLY"],
+            "true",
+        )
+        self.assertEqual(metadata["campaign_config"]["sensitivity_only"], True)
+
+    def test_matrix_entry_selects_its_fixed_run_id_and_config(self) -> None:
+        matrix_path = REPOSITORY_ROOT / "configs/phase43-sensitivity-matrix.yaml"
+        cases = (
+            ("B1-W1", "phase43-b1-w1", "tb_b1_static_tmr", "-gW=1"),
+            (
+                "B2-W2-M1",
+                "phase43-b2-w2-m1",
+                "tb_b2_diagnosis_isolation",
+                "-gM=1",
+            ),
+            ("B3-W2-M2-Q1", "phase43-b3-w2-m2-q1", "tb_avft_core", "-gSTANDBY_QUALIFY_SAMPLES=1"),
+        )
+        for entry_id, expected_run_id, top_entity, parameter in cases:
+            with self.subTest(entry_id=entry_id):
+                result = run_campaign(
+                    matrix_path,
+                    repository_root=REPOSITORY_ROOT,
+                    results_root=self.results_root,
+                    matrix_entry=entry_id,
+                    process_runner=FakeProcessRunner(),
+                )
+                metadata = json.loads(
+                    (result.run_directory / "run_metadata.json").read_text()
+                )
+                self.assertEqual(result.run_id, expected_run_id)
+                self.assertEqual(metadata["campaign_matrix_entry"], entry_id)
+                self.assertTrue(metadata["sensitivity_only"])
+                self.assertEqual(metadata["top_entity"], top_entity)
+                self.assertIn(parameter, metadata["run_command"])
+                self.assertIn("-gSENSITIVITY_ONLY=true", metadata["run_command"])
 
     def test_builds_profile_specific_generics_for_all_harnesses(self) -> None:
         cases = {

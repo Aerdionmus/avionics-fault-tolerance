@@ -30,6 +30,10 @@ def main(argv: list[str] | None = None) -> int:
         "--run-id",
         help="optional path-safe run ID; must not already exist",
     )
+    parser.add_argument(
+        "--matrix-entry",
+        help="run one named entry from a sensitivity matrix YAML file",
+    )
     arguments = parser.parse_args(argv)
 
     try:
@@ -37,6 +41,7 @@ def main(argv: list[str] | None = None) -> int:
             arguments.config,
             repository_root=_repository_root(),
             run_id=arguments.run_id,
+            matrix_entry=arguments.matrix_entry,
             ghdl_executable=arguments.ghdl_executable,
         )
     except CampaignRunError as exc:

@@ -10,7 +10,10 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 
-from verification.scripts.campaign_config import parse_campaign_config
+from verification.scripts.campaign_config import (
+    parse_campaign_config,
+    parse_sensitivity_matrix,
+)
 from verification.scripts.evidence_validator import (
     EVENT_HEADER,
     REPLICA_HEADER,
@@ -23,23 +26,33 @@ from verification.scripts.ghdl_runner import SOURCE_CLOSURES
 from verification.scripts.validate_evidence import main
 
 
-def _campaign(profile_id: str) -> bytes:
+def _campaign(profile_id: str, *, sensitivity_only: bool = False) -> bytes:
     parameter_text = {
         "B0": "{}",
         "B1": "{w: 2}",
         "B2": "{w: 2, m: 2}",
-        "B3": (
-            "{lane_response_timeout_cycles: 2, mismatch_persistence: 2, "
-            "standby_qualify_samples: 2}"
-        ),
+        "B3": f"{{lane_response_timeout_cycles: 2, mismatch_persistence: 2, "
+        f"standby_qualify_samples: {3 if sensitivity_only else 2}}}",
     }[profile_id]
-    return (
+    scenario_id = (
+        {
+            "B1": "B1_W_SENSITIVITY",
+            "B2": "B2_M_SENSITIVITY",
+            "B3": "B3_SENSITIVITY",
+        }[profile_id]
+        if sensitivity_only
+        else f"SYNTHETIC_{profile_id}"
+    )
+    document = (
         "schema_version: 1\n"
         f"profile_id: {profile_id}\n"
-        f"scenario_id: SYNTHETIC_{profile_id}\n"
+        f"scenario_id: {scenario_id}\n"
         "cal_offset: 16\n"
-        f"parameters: {parameter_text}\n"
-    ).encode("utf-8")
+    )
+    if sensitivity_only:
+        document += "sensitivity_only: true\n"
+    document += f"parameters: {parameter_text}\n"
+    return document.encode("utf-8")
 
 
 def _event(
@@ -85,20 +98,45 @@ def _write_rows(path: Path, header: tuple[str, ...], rows: list[dict[str, str]])
             writer.writerow([row[field] for field in header])
 
 
+def _refresh_recorded_row_counts(run_directory: Path) -> None:
+    metadata_path = run_directory / "run_metadata.json"
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    counts = {}
+    for filename in ("transactions.csv", "replica_records.csv", "events.csv"):
+        with (run_directory / filename).open(encoding="utf-8", newline="") as stream:
+            counts[filename] = max(0, sum(1 for _ in csv.reader(stream)) - 1)
+    metadata["output_row_counts"] = counts
+    metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+
+
 def _reindex_events(rows: list[dict[str, str]]) -> None:
     for index, row in enumerate(rows, start=1):
         row["event_index"] = str(index)
         row["observation_id"] = f"OB{index:06d}"
 
 
-def _make_run(directory: Path, profile_id: str, *, reset_abort: bool = False) -> Path:
-    run_id = f"synthetic-{profile_id.lower()}"
+def _make_run(
+    directory: Path,
+    profile_id: str,
+    *,
+    reset_abort: bool = False,
+    sensitivity_only: bool = False,
+    matrix_entry: str | None = None,
+) -> Path:
+    if matrix_entry is None:
+        raw_config = _campaign(profile_id, sensitivity_only=sensitivity_only)
+        config = parse_campaign_config(raw_config)
+        run_id = f"synthetic-{profile_id.lower()}"
+    else:
+        repository_root = Path(__file__).resolve().parents[2]
+        raw_config = (repository_root / "configs/phase43-sensitivity-matrix.yaml").read_bytes()
+        entry = parse_sensitivity_matrix(raw_config)[matrix_entry]
+        config = entry.config
+        run_id = entry.run_id
     run_directory = directory / run_id
     run_directory.mkdir(parents=True)
     (run_directory / "ghdl_work").mkdir()
-    raw_config = _campaign(profile_id)
     (run_directory / "campaign.yaml").write_bytes(raw_config)
-    config = parse_campaign_config(raw_config)
     top_entity = config.top_entity
     workdir = str(run_directory.resolve() / "ghdl_work")
     compile_command = [
@@ -124,6 +162,8 @@ def _make_run(directory: Path, profile_id: str, *, reset_abort: bool = False) ->
     }
     if profile_id == "B3":
         vhdl_generics["PROFILE_ID"] = "B3"
+    if config.sensitivity_only:
+        vhdl_generics["SENSITIVITY_ONLY"] = "true"
     generic_arguments = [
         f"-gCAL_OFFSET={config.cal_offset}",
         *[f"-g{key}={value}" for key, value in config.vhdl_parameters().items()],
@@ -133,6 +173,8 @@ def _make_run(directory: Path, profile_id: str, *, reset_abort: bool = False) ->
     if profile_id == "B3":
         generic_arguments.append("-gPROFILE_ID=B3")
     generic_arguments.append(f"-gSCENARIO_ID={config.scenario_id}")
+    if config.sensitivity_only:
+        generic_arguments.append("-gSENSITIVITY_ONLY=true")
     run_command = [
         "ghdl",
         "-r",
@@ -147,6 +189,8 @@ def _make_run(directory: Path, profile_id: str, *, reset_abort: bool = False) ->
         "run_id": run_id,
         "profile_id": profile_id,
         "scenario_id": config.scenario_id,
+        "sensitivity_only": config.sensitivity_only,
+        "campaign_matrix_entry": matrix_entry,
         "git_commit": "a" * 40,
         "git_worktree_clean": True,
         "simulator_name": "GHDL",
@@ -178,7 +222,9 @@ def _make_run(directory: Path, profile_id: str, *, reset_abort: bool = False) ->
             "elaboration": {"status": "SUCCEEDED", "returncode": 0},
             "run": {"status": "SUCCEEDED", "returncode": 0},
             "csv_presence": {"status": "SUCCEEDED"},
+            "csv_row_counts": {"status": "SUCCEEDED", "returncode": 0},
         },
+        "output_row_counts": {},
     }
     (run_directory / "run_metadata.json").write_text(
         json.dumps(metadata, indent=2) + "\n",
@@ -316,6 +362,15 @@ def _make_run(directory: Path, profile_id: str, *, reset_abort: bool = False) ->
     _write_rows(run_directory / "transactions.csv", TRANSACTION_HEADER, [transaction])
     _write_rows(run_directory / "replica_records.csv", REPLICA_HEADER, replica_rows)
     _write_rows(run_directory / "events.csv", EVENT_HEADER, events)
+    metadata["output_row_counts"] = {
+        "transactions.csv": 1,
+        "replica_records.csv": len(replica_rows),
+        "events.csv": len(events),
+    }
+    (run_directory / "run_metadata.json").write_text(
+        json.dumps(metadata, indent=2) + "\n",
+        encoding="utf-8",
+    )
     return run_directory
 
 
@@ -336,6 +391,69 @@ class EvidenceValidatorTests(unittest.TestCase):
                     report.row_counts["replica_records.csv"],
                     {"B0": 1, "B1": 3, "B2": 3, "B3": 4}[profile],
                 )
+
+    def test_accepts_sensitivity_and_matrix_metadata(self) -> None:
+        direct_run = _make_run(
+            self.root / "sensitivity-direct",
+            "B2",
+            sensitivity_only=True,
+        )
+        direct_report = validate_run(direct_run)
+        self.assertTrue(
+            direct_report.valid,
+            [finding.as_dict() for finding in direct_report.findings],
+        )
+
+        matrix_run = _make_run(
+            self.root / "sensitivity-matrix",
+            "B2",
+            matrix_entry="B2-W2-M1",
+        )
+        matrix_report = validate_run(matrix_run)
+        self.assertTrue(
+            matrix_report.valid,
+            [finding.as_dict() for finding in matrix_report.findings],
+        )
+
+    def test_requires_consistent_sensitivity_mode_and_row_count_metadata(self) -> None:
+        for mutation, expected_code in (
+            ("missing-mode", "metadata-sensitivity-mode"),
+            ("wrong-mode", "metadata-sensitivity-mode"),
+            ("missing-row-counts", "metadata-row-counts"),
+            ("wrong-row-count", "metadata-row-counts"),
+        ):
+            with self.subTest(mutation=mutation):
+                run_directory = _make_run(
+                    self.root / mutation,
+                    "B2",
+                    sensitivity_only=True,
+                )
+                metadata_path = run_directory / "run_metadata.json"
+                metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+                if mutation == "missing-mode":
+                    del metadata["sensitivity_only"]
+                elif mutation == "wrong-mode":
+                    metadata["sensitivity_only"] = False
+                elif mutation == "missing-row-counts":
+                    del metadata["output_row_counts"]
+                else:
+                    metadata["output_row_counts"]["events.csv"] += 1
+                metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+                report = validate_run(run_directory)
+                self.assertIn(expected_code, {finding.code for finding in report.findings})
+
+    def test_accepts_legacy_baseline_metadata_without_mode_or_row_counts(self) -> None:
+        run_directory = _make_run(self.root / "legacy", "B2")
+        metadata_path = run_directory / "run_metadata.json"
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        metadata.pop("sensitivity_only")
+        metadata.pop("campaign_matrix_entry")
+        metadata.pop("output_row_counts")
+        metadata["stages"].pop("csv_row_counts")
+        metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+
+        report = validate_run(run_directory)
+        self.assertTrue(report.valid, [finding.as_dict() for finding in report.findings])
 
     def test_accepts_consistent_reset_abort_and_rejects_mismatched_cycle(self) -> None:
         run_directory = _make_run(self.root / "abort", "B3", reset_abort=True)
@@ -462,6 +580,7 @@ class EvidenceValidatorTests(unittest.TestCase):
         _reindex_events(events)
         _write_rows(produced_run / "transactions.csv", TRANSACTION_HEADER, transactions)
         _write_rows(events_path, EVENT_HEADER, events)
+        _refresh_recorded_row_counts(produced_run)
         produced_report = validate_run(produced_run)
         self.assertTrue(produced_report.valid, [finding.as_dict() for finding in produced_report.findings])
         produced_assertion = next(
@@ -503,6 +622,7 @@ class EvidenceValidatorTests(unittest.TestCase):
         )
         _reindex_events(events)
         _write_rows(completed_run / "events.csv", EVENT_HEADER, events)
+        _refresh_recorded_row_counts(completed_run)
         completed_report = validate_run(completed_run)
         self.assertTrue(completed_report.valid, [finding.as_dict() for finding in completed_report.findings])
         completed_assertion = next(
@@ -657,6 +777,7 @@ class EvidenceValidatorTests(unittest.TestCase):
         _reindex_events(events)
         _write_rows(run_directory / "events.csv", EVENT_HEADER, events)
         _write_rows(run_directory / "replica_records.csv", REPLICA_HEADER, replicas)
+        _refresh_recorded_row_counts(run_directory)
 
         report = validate_run(run_directory)
         self.assertTrue(report.valid, [finding.as_dict() for finding in report.findings])
@@ -692,6 +813,7 @@ class EvidenceValidatorTests(unittest.TestCase):
                 _reindex_events(variant_events)
             _write_rows(variant / "events.csv", EVENT_HEADER, variant_events)
             _write_rows(variant / "replica_records.csv", REPLICA_HEADER, variant_replicas)
+            _refresh_recorded_row_counts(variant)
             return validate_run(variant)
 
         def swap_mode_and_termination(rows: list[dict[str, str]]) -> None:
@@ -798,6 +920,7 @@ class EvidenceValidatorTests(unittest.TestCase):
         events.insert(abort_index, mode_transition)
         _reindex_events(events)
         _write_rows(run_directory / "events.csv", EVENT_HEADER, events)
+        _refresh_recorded_row_counts(run_directory)
         report = validate_run(run_directory)
         self.assertTrue(report.valid, [finding.as_dict() for finding in report.findings])
 

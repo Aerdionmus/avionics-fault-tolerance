@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
@@ -17,6 +18,7 @@ from .campaign_config import (
     CampaignConfig,
     CampaignConfigError,
     parse_campaign_config,
+    parse_sensitivity_matrix,
     validate_run_identifier,
 )
 
@@ -222,6 +224,8 @@ def _command_vectors(
     if config.profile_id == "B3":
         generics["PROFILE_ID"] = "B3"
     generics["SCENARIO_ID"] = config.scenario_id
+    if config.sensitivity_only:
+        generics["SENSITIVITY_ONLY"] = "true"
 
     run_command = [
         executable,
@@ -263,7 +267,10 @@ def _initial_metadata(
         "M": None,
         "Q": None,
         "CAL_OFFSET": None,
+        "sensitivity_only": False,
+        "campaign_matrix_entry": None,
         "vhdl_generics": {},
+        "output_row_counts": {},
         "random_seed": None,
         "start_timestamp": _timestamp(),
         "end_timestamp": None,
@@ -286,6 +293,7 @@ def run_campaign(
     repository_root: Path,
     results_root: Path | None = None,
     run_id: str | None = None,
+    matrix_entry: str | None = None,
     ghdl_executable: str = "ghdl",
     process_runner: ProcessRunner | None = None,
 ) -> RunResult:
@@ -300,6 +308,31 @@ def run_campaign(
         raw_config = config_path.read_bytes()
     except OSError as exc:
         raise CampaignRunError(f"cannot read campaign config {config_path}: {exc}") from exc
+
+    config: CampaignConfig | None = None
+    config_error: CampaignConfigError | None = None
+    if matrix_entry is None:
+        try:
+            config = parse_campaign_config(raw_config)
+        except CampaignConfigError as exc:
+            config_error = exc
+    else:
+        try:
+            matrix = parse_sensitivity_matrix(raw_config)
+            if matrix_entry not in matrix:
+                raise CampaignConfigError(
+                    f"unknown sensitivity matrix entry: {matrix_entry}"
+                )
+            selected_entry = matrix[matrix_entry]
+            if run_id is not None and run_id != selected_entry.run_id:
+                raise CampaignRunError(
+                    "run_id must match the selected sensitivity matrix entry "
+                    f"({selected_entry.run_id})"
+                )
+            run_id = selected_entry.run_id
+            config = selected_entry.config
+        except CampaignConfigError as exc:
+            config_error = exc
 
     actual_run_id, run_directory = _create_run_directory(results_root, run_id)
     (run_directory / "campaign.yaml").write_bytes(raw_config)
@@ -328,20 +361,21 @@ def run_campaign(
         metadata["stages"]["configuration"] = {"status": "FAILED", "error": reason}
         return finish("CONFIGURATION_FAILED", reason)
 
-    try:
-        config = parse_campaign_config(raw_config)
-    except CampaignConfigError as exc:
+    if config_error is not None:
         metadata["stages"]["configuration"] = {
             "status": "FAILED",
-            "error": str(exc),
+            "error": str(config_error),
         }
-        return finish("CONFIGURATION_FAILED", str(exc))
+        return finish("CONFIGURATION_FAILED", str(config_error))
+    assert config is not None
 
     metadata["profile_id"] = config.profile_id
     metadata["scenario_id"] = config.scenario_id
     metadata["top_entity"] = config.top_entity
     metadata.update(config.metadata_parameters())
     metadata["CAL_OFFSET"] = config.cal_offset
+    metadata["sensitivity_only"] = config.sensitivity_only
+    metadata["campaign_matrix_entry"] = matrix_entry
     metadata["campaign_config"] = config.as_dict()
     metadata["simulator_executable"] = ghdl_executable
 
@@ -498,4 +532,26 @@ def run_campaign(
         return finish("EVIDENCE_FAILED", reason)
 
     metadata["stages"]["csv_presence"] = {"status": "SUCCEEDED"}
+    try:
+        row_counts: dict[str, int] = {}
+        for filename in EXPECTED_CSV_FILES:
+            with (run_directory / filename).open(
+                encoding="utf-8", newline=""
+            ) as csv_file:
+                rows = csv.reader(csv_file)
+                next(rows, None)
+                row_counts[filename] = sum(1 for _ in rows)
+    except (OSError, UnicodeDecodeError, csv.Error) as exc:
+        reason = f"cannot count rows in simulator CSV output: {exc}"
+        metadata["stages"]["csv_row_counts"] = {
+            "status": "FAILED",
+            "error": reason,
+        }
+        return finish("EVIDENCE_FAILED", reason)
+
+    metadata["output_row_counts"] = row_counts
+    metadata["stages"]["csv_row_counts"] = {
+        "status": "SUCCEEDED",
+        "returncode": 0,
+    }
     return finish("SUCCEEDED")

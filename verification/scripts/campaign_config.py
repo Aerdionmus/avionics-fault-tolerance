@@ -100,19 +100,24 @@ class CampaignConfig:
     scenario_id: str
     cal_offset: int
     parameters: dict[str, int]
+    sensitivity_only: bool = False
+    sensitivity_only_configured: bool = False
 
     @property
     def top_entity(self) -> str:
         return PROFILE_SPECS[self.profile_id].top_entity
 
     def as_dict(self) -> dict[str, Any]:
-        return {
+        result = {
             "schema_version": 1,
             "profile_id": self.profile_id,
             "scenario_id": self.scenario_id,
             "cal_offset": self.cal_offset,
             "parameters": dict(self.parameters),
         }
+        if self.sensitivity_only_configured:
+            result["sensitivity_only"] = self.sensitivity_only
+        return result
 
     def metadata_parameters(self) -> dict[str, int | None]:
         parameters: dict[str, int | None] = {"W": None, "M": None, "Q": None}
@@ -152,6 +157,44 @@ def validate_run_identifier(value: str, field: str = "identifier") -> str:
     return value
 
 
+@dataclass(frozen=True)
+class CampaignMatrixEntry:
+    entry_id: str
+    run_id: str
+    config: CampaignConfig
+
+
+_SENSITIVITY_SCENARIOS = {
+    "B1": "B1_W_SENSITIVITY",
+    "B2": "B2_M_SENSITIVITY",
+    "B3": "B3_SENSITIVITY",
+}
+_SENSITIVITY_CONFIGURATIONS = {
+    "B1": {(w,) for w in (1, 2, 3)},
+    "B2": {
+        (1, 2),
+        (2, 2),
+        (3, 2),
+        (2, 1),
+        (2, 3),
+        (2, 4),
+    },
+    "B3": {
+        (w, m, q)
+        for w, m, q in (
+            (1, 2, 3),
+            (2, 2, 3),
+            (3, 2, 3),
+            (2, 1, 3),
+            (2, 3, 3),
+            (2, 4, 3),
+            (2, 2, 1),
+            (2, 2, 5),
+        )
+    },
+}
+
+
 def parse_campaign_config(document: bytes | str) -> CampaignConfig:
     """Parse UTF-8 YAML and validate the fixed-suite campaign fields."""
 
@@ -171,7 +214,8 @@ def parse_campaign_config(document: bytes | str) -> CampaignConfig:
         "cal_offset",
         "parameters",
     }
-    unknown_keys = set(loaded) - required_keys
+    optional_keys = {"sensitivity_only"}
+    unknown_keys = set(loaded) - required_keys - optional_keys
     missing_keys = required_keys - set(loaded)
     if unknown_keys:
         raise CampaignConfigError(
@@ -191,6 +235,10 @@ def parse_campaign_config(document: bytes | str) -> CampaignConfig:
 
     scenario_id = validate_run_identifier(loaded["scenario_id"], "scenario_id")
     cal_offset = _require_int(loaded["cal_offset"], "cal_offset", 0, 65535)
+    sensitivity_only_configured = "sensitivity_only" in loaded
+    sensitivity_only = loaded.get("sensitivity_only", False)
+    if type(sensitivity_only) is not bool:
+        raise CampaignConfigError("sensitivity_only must be a boolean")
 
     raw_parameters = loaded["parameters"]
     if not isinstance(raw_parameters, dict):
@@ -214,8 +262,13 @@ def parse_campaign_config(document: bytes | str) -> CampaignConfig:
     if profile_id in {"B1", "B2"}:
         parameters["w"] = _require_int(raw_parameters["w"], "parameters.w", 1, 255)
     if profile_id == "B2":
-        parameters["m"] = _require_int(raw_parameters["m"], "parameters.m", 2, 255)
-        if 20 + 3 * parameters["m"] > 785:
+        parameters["m"] = _require_int(
+            raw_parameters["m"],
+            "parameters.m",
+            1 if sensitivity_only else 2,
+            255,
+        )
+        if not sensitivity_only and 20 + 3 * parameters["m"] > 785:
             raise CampaignConfigError("B2 directed suite exceeds its transaction buffer")
     if profile_id == "B3":
         parameters["lane_response_timeout_cycles"] = _require_int(
@@ -227,24 +280,53 @@ def parse_campaign_config(document: bytes | str) -> CampaignConfig:
         parameters["mismatch_persistence"] = _require_int(
             raw_parameters["mismatch_persistence"],
             "parameters.mismatch_persistence",
-            2,
+            1 if sensitivity_only else 2,
             _B3_MAX_M_OR_Q,
         )
         parameters["standby_qualify_samples"] = _require_int(
             raw_parameters["standby_qualify_samples"],
             "parameters.standby_qualify_samples",
-            2,
+            1 if sensitivity_only else 2,
             _B3_MAX_M_OR_Q,
         )
-        transaction_bound = (
-            4 * parameters["mismatch_persistence"]
-            + 4 * parameters["standby_qualify_samples"]
-            + 39
-        )
-        if transaction_bound > _B3_TRANSACTION_CAPACITY:
+        if not sensitivity_only:
+            transaction_bound = (
+                4 * parameters["mismatch_persistence"]
+                + 4 * parameters["standby_qualify_samples"]
+                + 39
+            )
+            if transaction_bound > _B3_TRANSACTION_CAPACITY:
+                raise CampaignConfigError(
+                    "B3 M/Q configuration exceeds the 2,048-transaction directed-suite "
+                    f"capacity (estimated {transaction_bound} transactions)"
+                )
+
+    if sensitivity_only:
+        if cal_offset != 16:
+            raise CampaignConfigError("sensitivity_only requires cal_offset=16")
+        if profile_id not in _SENSITIVITY_SCENARIOS:
             raise CampaignConfigError(
-                "B3 M/Q configuration exceeds the 2,048-transaction directed-suite "
-                f"capacity (estimated {transaction_bound} transactions)"
+                f"sensitivity_only is not supported for profile {profile_id}"
+            )
+        expected_scenario = _SENSITIVITY_SCENARIOS[profile_id]
+        if scenario_id != expected_scenario:
+            raise CampaignConfigError(
+                f"{profile_id} sensitivity scenario_id must be {expected_scenario}"
+            )
+        if profile_id == "B1":
+            sensitivity_parameters = (parameters["w"],)
+        elif profile_id == "B2":
+            sensitivity_parameters = (parameters["w"], parameters["m"])
+        else:
+            sensitivity_parameters = (
+                parameters["lane_response_timeout_cycles"],
+                parameters["mismatch_persistence"],
+                parameters["standby_qualify_samples"],
+            )
+        if sensitivity_parameters not in _SENSITIVITY_CONFIGURATIONS[profile_id]:
+            raise CampaignConfigError(
+                f"unsupported {profile_id} sensitivity configuration: "
+                f"{sensitivity_parameters}"
             )
 
     return CampaignConfig(
@@ -252,4 +334,110 @@ def parse_campaign_config(document: bytes | str) -> CampaignConfig:
         scenario_id=scenario_id,
         cal_offset=cal_offset,
         parameters=parameters,
+        sensitivity_only=sensitivity_only,
+        sensitivity_only_configured=sensitivity_only_configured,
     )
+
+
+def parse_sensitivity_matrix(
+    document: bytes | str,
+) -> dict[str, CampaignMatrixEntry]:
+    """Parse the explicit, approved Phase 4.3 sensitivity configuration matrix."""
+
+    try:
+        text = document.decode("utf-8") if isinstance(document, bytes) else document
+        loaded = yaml.load(text, Loader=_UniqueKeyLoader)
+    except (UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise CampaignConfigError(f"invalid sensitivity matrix YAML: {exc}") from exc
+
+    if not isinstance(loaded, dict):
+        raise CampaignConfigError("sensitivity matrix root must be a mapping")
+    if set(loaded) != {
+        "schema_version",
+        "sensitivity_only",
+        "cal_offset",
+        "profiles",
+    }:
+        raise CampaignConfigError(
+            "sensitivity matrix requires only schema_version, sensitivity_only, "
+            "cal_offset, and profiles"
+        )
+    if type(loaded["schema_version"]) is not int or loaded["schema_version"] != 1:
+        raise CampaignConfigError("sensitivity matrix schema_version must be integer 1")
+    if loaded["sensitivity_only"] is not True:
+        raise CampaignConfigError("sensitivity matrix must explicitly enable sensitivity_only")
+    cal_offset = _require_int(loaded["cal_offset"], "cal_offset", 0, 65535)
+    if cal_offset != 16:
+        raise CampaignConfigError("Phase 4.3 sensitivity matrix requires CAL_OFFSET=16")
+
+    profiles = loaded["profiles"]
+    if not isinstance(profiles, dict) or set(profiles) != {"B1", "B2", "B3"}:
+        raise CampaignConfigError("sensitivity matrix must contain profiles B1, B2, and B3")
+
+    entries: dict[str, CampaignMatrixEntry] = {}
+    seen_run_ids: set[str] = set()
+    for profile_id, profile in profiles.items():
+        if not isinstance(profile, dict) or set(profile) != {"scenario_id", "runs"}:
+            raise CampaignConfigError(
+                f"{profile_id} matrix entry requires scenario_id and runs"
+            )
+        scenario_id = validate_run_identifier(
+            profile["scenario_id"], f"{profile_id}.scenario_id"
+        )
+        runs = profile["runs"]
+        if not isinstance(runs, list):
+            raise CampaignConfigError(f"{profile_id}.runs must be a list")
+        for run in runs:
+            if not isinstance(run, dict) or set(run) != {
+                "entry_id",
+                "run_id",
+                "parameters",
+            }:
+                raise CampaignConfigError(
+                    f"each {profile_id} run requires entry_id, run_id, and parameters"
+                )
+            entry_id = validate_run_identifier(run["entry_id"], "entry_id")
+            run_id = validate_run_identifier(run["run_id"], "run_id")
+            if entry_id in entries:
+                raise CampaignConfigError(f"duplicate sensitivity entry_id: {entry_id}")
+            if run_id in seen_run_ids:
+                raise CampaignConfigError(f"duplicate sensitivity run_id: {run_id}")
+            campaign_document = yaml.safe_dump(
+                {
+                    "schema_version": 1,
+                    "profile_id": profile_id,
+                    "scenario_id": scenario_id,
+                    "cal_offset": cal_offset,
+                    "sensitivity_only": True,
+                    "parameters": run["parameters"],
+                },
+                sort_keys=False,
+            )
+            config = parse_campaign_config(campaign_document)
+            entries[entry_id] = CampaignMatrixEntry(
+                entry_id=entry_id,
+                run_id=run_id,
+                config=config,
+            )
+            seen_run_ids.add(run_id)
+
+    expected_entry_count = sum(
+        len(configurations) for configurations in _SENSITIVITY_CONFIGURATIONS.values()
+    )
+    if len(entries) != expected_entry_count:
+        raise CampaignConfigError(
+            f"sensitivity matrix must contain {expected_entry_count} approved entries"
+        )
+    represented = {
+        profile_id: {
+            tuple(config.parameters[name] for name, _ in PROFILE_SPECS[profile_id].parameter_generics)
+            for entry in entries.values()
+            if (config := entry.config).profile_id == profile_id
+        }
+        for profile_id in _SENSITIVITY_SCENARIOS
+    }
+    if represented != _SENSITIVITY_CONFIGURATIONS:
+        raise CampaignConfigError(
+            "sensitivity matrix does not contain exactly the approved configurations"
+        )
+    return entries

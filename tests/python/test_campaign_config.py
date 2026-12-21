@@ -6,6 +6,7 @@ import unittest
 from verification.scripts.campaign_config import (
     CampaignConfigError,
     parse_campaign_config,
+    parse_sensitivity_matrix,
 )
 
 
@@ -44,6 +45,77 @@ class CampaignConfigTests(unittest.TestCase):
                 config = parse_campaign_config(yaml_config(profile_id, parameters))
                 self.assertEqual(config.profile_id, profile_id)
                 self.assertTrue(config.top_entity.startswith("tb_"))
+
+    def test_sensitivity_mode_is_opt_in_and_accepts_approved_threshold_one_values(self) -> None:
+        baseline = parse_campaign_config(yaml_config("B2", "{w: 2, m: 2}"))
+        self.assertFalse(baseline.sensitivity_only)
+        self.assertFalse(baseline.sensitivity_only_configured)
+        self.assertNotIn("sensitivity_only", baseline.as_dict())
+
+        b2 = parse_campaign_config(
+            yaml_config(
+                "B2",
+                "{w: 2, m: 1}",
+                scenario_id="B2_M_SENSITIVITY",
+                extra_fields="sensitivity_only: true\n",
+            )
+        )
+        self.assertTrue(b2.sensitivity_only)
+        self.assertEqual(b2.parameters["m"], 1)
+
+        b3 = parse_campaign_config(
+            yaml_config(
+                "B3",
+                "{lane_response_timeout_cycles: 2, mismatch_persistence: 2, "
+                "standby_qualify_samples: 1}",
+                scenario_id="B3_SENSITIVITY",
+                extra_fields="sensitivity_only: true\n",
+            )
+        )
+        self.assertEqual(b3.parameters["standby_qualify_samples"], 1)
+
+    def test_sensitivity_mode_rejects_unsupported_or_malformed_configurations(self) -> None:
+        invalid = (
+            yaml_config(
+                "B2",
+                "{w: 1, m: 1}",
+                scenario_id="B2_M_SENSITIVITY",
+                extra_fields="sensitivity_only: true\n",
+            ),
+            yaml_config(
+                "B3",
+                "{lane_response_timeout_cycles: 3, mismatch_persistence: 2, "
+                "standby_qualify_samples: 3}",
+                scenario_id="B3_SENSITIVITY",
+                extra_fields="sensitivity_only: false\n",
+            ).replace('sensitivity_only: false', 'sensitivity_only: "true"'),
+            yaml_config(
+                "B0",
+                "{}",
+                extra_fields="sensitivity_only: true\n",
+            ),
+            yaml_config(
+                "B2",
+                "{w: 2, m: 2}",
+                scenario_id="B2_M_SENSITIVITY",
+                cal_offset=15,
+                extra_fields="sensitivity_only: true\n",
+            ),
+        )
+        for document in invalid:
+            with self.subTest(document=document):
+                with self.assertRaises(CampaignConfigError):
+                    parse_campaign_config(document)
+
+    def test_approved_sensitivity_matrix_has_all_unique_configurations(self) -> None:
+        repository_root = Path(__file__).resolve().parents[2]
+        entries = parse_sensitivity_matrix(
+            (repository_root / "configs/phase43-sensitivity-matrix.yaml").read_bytes()
+        )
+        self.assertEqual(len(entries), 17)
+        self.assertEqual(len({entry.run_id for entry in entries.values()}), 17)
+        self.assertTrue(all(entry.config.sensitivity_only for entry in entries.values()))
+        self.assertTrue(all(entry.config.cal_offset == 16 for entry in entries.values()))
 
     def test_included_profile_examples_are_valid(self) -> None:
         repository_root = Path(__file__).resolve().parents[2]

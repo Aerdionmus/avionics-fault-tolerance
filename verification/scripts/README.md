@@ -1,8 +1,9 @@
-# Phase 4.2 campaign runner
+# Phase 4.2/4.3 campaign runner
 
-The runner executes one existing, fixed B0, B1, B2, or B3 directed suite. The
-YAML `scenario_id` is an output label only; it does not select or schedule
-faults. Arbitrary fault schedules are not supported.
+The runner executes one existing, fixed B0, B1, B2, or B3 directed suite.
+Baseline YAML `scenario_id` is an output label only; it does not select or
+schedule faults. Phase 4.3 sensitivity YAML explicitly selects the separate
+fixed sensitivity path. Arbitrary fault schedules are not supported.
 
 Install the single Python dependency from the repository root:
 
@@ -19,7 +20,7 @@ python3 -m verification.scripts.run_campaign --config configs/phase42-example.ya
 python3 -m verification.scripts.run_campaign --config configs/phase42-example-b3.yaml
 ```
 
-Each configuration has exactly these top-level fields:
+Baseline configurations use these top-level fields:
 
 ```yaml
 schema_version: 1
@@ -36,14 +37,19 @@ parameters:
 hyphens, beginning with a letter or digit. Unknown and duplicate YAML fields
 are rejected.
 
+An optional `sensitivity_only: true` field opts into the reviewed Phase 4.3
+fixed sensitivity path. Omitting it, or leaving it false, preserves baseline
+configuration and GHDL command behavior. M=1 and Q=1 are accepted only for
+approved sensitivity configurations; baseline restrictions remain unchanged.
+
 The `parameters` mapping is profile-specific:
 
 | Profile | Required parameters | Constraints |
 |---|---|---|
 | B0 | `{}` | Fixed 32-transaction / 256-event harness buffers. |
 | B1 | `w` | 1–255; fixed 64-transaction / 2,048-event buffers. |
-| B2 | `w`, `m` | W=1–255; M=2–255; the directed suite requires `20 + 3*M <= 785`. |
-| B3 | `lane_response_timeout_cycles`, `mismatch_persistence`, `standby_qualify_samples` | W=1–255; M/Q at least 2 and at most 500 individually; enforce `4*M + 4*Q + 39 <= 2048`. |
+| B2 | `w`, `m` | Baseline: W=1–255; M=2–255; directed suite requires `20 + 3*M <= 785`. |
+| B3 | `lane_response_timeout_cycles`, `mismatch_persistence`, `standby_qualify_samples` | Baseline: W=1–255; M/Q at least 2 and at most 500 individually; enforce `4*M + 4*Q + 39 <= 2048`. |
 
 The B3 bound follows the current fixed suite's transaction loops and the
 testbench's 2,048-transaction, 8,192-replica-record, and 131,072-event buffers.
@@ -65,8 +71,8 @@ The runner creates a new directory at
 `verification/results/phase42/<run_id>/`, copies the exact YAML input to
 `campaign.yaml`, writes `run_metadata.json` and `ghdl.log`, and gives GHDL an
 isolated `ghdl_work/` directory. It never reuses or overwrites an existing run
-directory. A successful simulator exit is followed only by a presence check
-for `transactions.csv`, `replica_records.csv`, and `events.csv`. The separate
+directory. A successful simulator exit is followed by presence and data-row
+count checks for `transactions.csv`, `replica_records.csv`, and `events.csv`. The separate
 evidence validator performs schema and integrity checks. Metric aggregation
 consumes only a clean validation report and a predeclared eligibility manifest.
 
@@ -148,6 +154,54 @@ An explicitly unresolved metric
 is retained as `UNRESOLVED`, causes an overall `PARTIAL` result, and makes the
 CLI exit nonzero. Validation or evidence-integrity failures produce no metrics
 output.
+
+## Deterministic sensitivity-only testbench paths
+
+The B1, B2, and B3 integration testbenches also provide a separate
+`SENSITIVITY_ONLY=true` generic for the Phase 4.3 deterministic sensitivity
+stimuli. It selects fixed test sequences in the testbench and does not change
+the default baseline suite. Compile the same profile source closure listed in
+`ghdl_runner.py`, then elaborate and run the profile top directly, for example:
+
+```sh
+ghdl -r --std=02 --workdir=ghdl_work tb_avft_core \
+  --assert-level=error \
+  -gCAL_OFFSET=16 \
+  -gLANE_RESPONSE_TIMEOUT_CYCLES=2 \
+  -gMISMATCH_PERSISTENCE=2 \
+  -gSTANDBY_QUALIFY_SAMPLES=3 \
+  -gSENSITIVITY_ONLY=true
+```
+
+For example, use `tb_b1_static_tmr` with `-gW=1`, or
+`tb_b2_diagnosis_isolation` with `-gW=2 -gM=3` for the corresponding paths. B3
+uses `LANE_RESPONSE_TIMEOUT_CYCLES` for W, `MISMATCH_PERSISTENCE` for M, and
+`STANDBY_QUALIFY_SAMPLES` for Q. Keep `CAL_OFFSET=16` for the Phase 4.3 review.
+The path checks threshold and state expectations while the existing
+instrumentation records actual adapted-valid and transaction-close cycles.
+
+Run a single approved sensitivity configuration through the same retained
+campaign workflow by selecting its entry in
+`configs/phase43-sensitivity-matrix.yaml`:
+
+```sh
+python3 -m verification.scripts.run_campaign \
+  --config configs/phase43-sensitivity-matrix.yaml \
+  --matrix-entry B2-W2-M1
+```
+
+The matrix lists all 17 approved configurations, each with a unique run ID,
+fixed profile scenario identity, and `CAL_OFFSET=16`. Run one entry per
+invocation; the runner refuses to overwrite an existing run ID. It passes
+`-gSENSITIVITY_ONLY=true` only for these explicitly selected sensitivity
+entries and retains the exact matrix file and commands in run evidence. The
+evidence validator accepts the sensitivity metadata while enforcing the same
+CSV schema, event relationships, and transaction consistency. This does not
+add eligibility or authorize Phase 4.3 metric aggregation.
+
+For Q=1, a nonzero partial-streak reset is structurally not applicable; the B3
+path instead exercises a failed qualification close before the fixed
+successful qualification sequence.
 
 The metrics JSON separates `original_evidence` provenance (run metadata,
 campaign, validation report, CSV hashes, source commit/worktree state, and

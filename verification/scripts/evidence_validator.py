@@ -17,6 +17,7 @@ from .campaign_config import (
     CampaignConfig,
     CampaignConfigError,
     parse_campaign_config,
+    parse_sensitivity_matrix,
     validate_run_identifier,
 )
 from .ghdl_runner import EXPECTED_CSV_FILES, SOURCE_CLOSURES
@@ -536,7 +537,22 @@ def _validate_metadata(
 
     try:
         raw_config = config_path.read_bytes()
-        config = parse_campaign_config(raw_config)
+        matrix_entry_id = metadata.get("campaign_matrix_entry")
+        matrix_entry = None
+        if matrix_entry_id is None:
+            config = parse_campaign_config(raw_config)
+        elif isinstance(matrix_entry_id, str):
+            matrix = parse_sensitivity_matrix(raw_config)
+            matrix_entry = matrix.get(matrix_entry_id)
+            if matrix_entry is None:
+                raise CampaignConfigError(
+                    f"unknown sensitivity matrix entry: {matrix_entry_id}"
+                )
+            config = matrix_entry.config
+        else:
+            raise CampaignConfigError(
+                "campaign_matrix_entry must be a string or null"
+            )
     except (OSError, CampaignConfigError) as exc:
         _add(report, "campaign-config", str(exc), file="campaign.yaml")
         return None
@@ -562,6 +578,30 @@ def _validate_metadata(
     require(metadata.get("profile_id") == config.profile_id, "metadata-profile", "profile_id disagrees with campaign.yaml")
     require(metadata.get("scenario_id") == config.scenario_id, "metadata-scenario", "scenario_id disagrees with campaign.yaml")
     require(metadata.get("campaign_config") == config.as_dict(), "metadata-config", "campaign_config disagrees with campaign.yaml")
+    if "sensitivity_only" in metadata:
+        require(
+            type(metadata["sensitivity_only"]) is bool
+            and metadata["sensitivity_only"] == config.sensitivity_only,
+            "metadata-sensitivity-mode",
+            "sensitivity_only disagrees with campaign.yaml",
+        )
+        require(
+            isinstance(metadata.get("output_row_counts"), dict),
+            "metadata-row-counts",
+            "output_row_counts is required for current run metadata",
+        )
+    else:
+        require(
+            not config.sensitivity_only and not config.sensitivity_only_configured,
+            "metadata-sensitivity-mode",
+            "sensitivity mode metadata is required for explicitly configured campaigns",
+        )
+    if matrix_entry is not None:
+        require(
+            run_id == matrix_entry.run_id,
+            "metadata-matrix-run-id",
+            "run_id does not match the selected sensitivity matrix entry",
+        )
     require(metadata.get("CAL_OFFSET") == config.cal_offset, "metadata-cal-offset", "CAL_OFFSET disagrees with campaign.yaml")
     require(metadata.get("top_entity") == config.top_entity, "metadata-top-entity", "top_entity does not match the selected harness")
     require(metadata.get("vhdl_standard") == "2002", "metadata-vhdl-standard", "vhdl_standard must be 2002")
@@ -614,12 +654,23 @@ def _validate_metadata(
     }
     if config.profile_id == "B3":
         expected_generics["PROFILE_ID"] = "B3"
+    if config.sensitivity_only:
+        expected_generics["SENSITIVITY_ONLY"] = "true"
     require(metadata.get("vhdl_generics") == expected_generics, "metadata-generics", "vhdl_generics do not match the campaign and run directory")
 
     stages = metadata.get("stages")
     require(isinstance(stages, dict), "metadata-stages", "stages must be a JSON object")
     if isinstance(stages, dict):
-        for stage_name in ("ghdl_version", "compile", "elaboration", "run", "csv_presence"):
+        required_stages = [
+            "ghdl_version",
+            "compile",
+            "elaboration",
+            "run",
+            "csv_presence",
+        ]
+        if "sensitivity_only" in metadata or "output_row_counts" in metadata:
+            required_stages.append("csv_row_counts")
+        for stage_name in required_stages:
             stage = stages.get(stage_name)
             require(
                 isinstance(stage, dict) and stage.get("status") == "SUCCEEDED",
@@ -683,6 +734,8 @@ def _validate_metadata(
         if config.profile_id == "B3":
             generic_arguments.append("-gPROFILE_ID=B3")
         generic_arguments.append(f"-gSCENARIO_ID={config.scenario_id}")
+        if config.sensitivity_only:
+            generic_arguments.append("-gSENSITIVITY_ONLY=true")
         expected_run = [
             metadata.get("simulator_executable"),
             "-r",
@@ -1775,6 +1828,28 @@ def validate_run(run_directory: Path) -> ValidationReport:
     transactions = _validate_transactions(report, csv_rows["transactions.csv"], context)
     replicas = _validate_replicas(report, csv_rows["replica_records.csv"], transactions, context)
     events_by_transaction = _validate_events(report, csv_rows["events.csv"], transactions, context)
+    if "output_row_counts" in context.metadata:
+        expected_counts = {
+            filename: report.row_counts.get(filename)
+            for filename in EXPECTED_CSV_FILES
+        }
+        recorded_counts = context.metadata["output_row_counts"]
+        counts_valid = (
+            isinstance(recorded_counts, dict)
+            and set(recorded_counts) == set(EXPECTED_CSV_FILES)
+            and all(
+                type(recorded_counts.get(filename)) is int
+                and recorded_counts[filename] == expected_counts[filename]
+                for filename in EXPECTED_CSV_FILES
+            )
+        )
+        if not counts_valid:
+            _add(
+                report,
+                "metadata-row-counts",
+                "output_row_counts do not match the CSV evidence",
+                file="run_metadata.json",
+            )
     event_rows = csv_rows["events.csv"]
     _validate_fault_lifecycles(report, event_rows, transactions, replicas)
     _validate_event_transaction_links(report, events_by_transaction, transactions, replicas, context)
