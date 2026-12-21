@@ -67,8 +67,8 @@ The runner creates a new directory at
 isolated `ghdl_work/` directory. It never reuses or overwrites an existing run
 directory. A successful simulator exit is followed only by a presence check
 for `transactions.csv`, `replica_records.csv`, and `events.csv`. The separate
-evidence validator performs schema and integrity checks; metric aggregation is
-not implemented.
+evidence validator performs schema and integrity checks. Metric aggregation
+consumes only a clean validation report and a predeclared eligibility manifest.
 
 Terminal metadata statuses distinguish configuration, analysis, elaboration,
 simulation, and missing-output failures. Partial files and logs are retained.
@@ -104,3 +104,88 @@ Supply exactly one run-directory form: using neither or both is an error.
 The report path is created exclusively; existing files are never overwritten.
 Validation does not modify run evidence, infer missing values, or calculate any
 Phase 4.2 metric.
+
+## Aggregate approved metrics
+
+The deterministic aggregator calculates the MET-AVFT-001 metrics for one
+validated run. Eligibility is declared before calculation in
+`configs/phase42-eligibility-v1.json`; it is grounded in each fixed harness
+schedule, not in observed metric outcomes. The manifest supports explicit
+eligible and ineligible events/transactions, structural `NOT_APPLICABLE`
+metrics, and `UNRESOLVED` classifications. Missing or inconsistent evidence
+is an error, never a zero or an inferred success. `ALL_ACCEPTED` is a compact
+manifest selector for per-request measures; it expands against the manifest's
+declared transaction count and is checked against the actual transaction
+indices.
+
+Generate the validation report outside the read-only run directory. The
+aggregator retains a copy of that report and the exact eligibility manifest
+alongside `metrics.json` in the durable, ignored analysis location
+`verification/results/phase42-analysis/<run_id>/`. Each run-ID directory is
+created exclusively; existing analysis results are never overwritten.
+Use `--analysis-root <new-root>` to select another analysis root. The optional
+`--output` form requires a new `<run_id>/metrics.json` path and cannot be
+combined with `--analysis-root`.
+
+```sh
+python3 -m verification.scripts.validate_evidence \
+  --run-dir verification/results/phase42/<run_id> \
+  --report /tmp/<run_id>-validation.json
+
+python3 -m verification.scripts.aggregate_metrics \
+  --run-dir verification/results/phase42/<run_id> \
+  --validation-report /tmp/<run_id>-validation.json \
+  --eligibility-manifest configs/phase42-eligibility-v1.json
+```
+
+The aggregator verifies successful run stages, campaign configuration hash,
+validation status, exact input CSV hashes, row counts, profile/scenario/run
+identity, manifest identity, and approved CSV headers before calculating.
+Output creation is exclusive; existing files are not overwritten and metrics
+are written outside the source run directory. The analysis bundle contains
+`metrics.json`, `validation_report.json`, and `eligibility_manifest.json`.
+An explicitly unresolved metric
+is retained as `UNRESOLVED`, causes an overall `PARTIAL` result, and makes the
+CLI exit nonzero. Validation or evidence-integrity failures produce no metrics
+output.
+
+The metrics JSON separates `original_evidence` provenance (run metadata,
+campaign, validation report, CSV hashes, source commit/worktree state, and
+exact GHDL argument vectors) from `aggregation_implementation` provenance
+(Python version and SHA-256 hashes for the aggregator, CLI, metric
+specification, and eligibility manifest). The false-isolation manifest uses an
+explicit default injected-target set plus per-transaction overrides; each run entry
+declares its transaction count, and override keys are checked against the
+eligible transaction set.
+
+Metric-to-specification mapping (MET-AVFT-001):
+
+| Output metric | Governing definition and eligibility rule |
+|---|---|
+| Scenario detection rate | Sections 3.2 and 5.1-2 |
+| Output masking success | Sections 3.3 and 5.4-5 |
+| False-isolation count | Sections 3.4 and 5.5, 5.7 |
+| Detection latency | Section 3.5 |
+| Isolation latency | Section 3.6 |
+| Standby promotion latency and qualification counts | Section 3.7 |
+| Degraded-mode duration | Section 3.8 |
+| Unsafe-valid output count | Section 3.9 |
+| Response production and handshake ratios | Sections 3.10 and 5.3 |
+| Model service availability, quality breakdown, correct-result availability | Sections 3.11 and 5.3 |
+
+Ratios with zero denominators are emitted as `NOT_APPLICABLE`, with a null
+value and an explicit zero denominator. Detection and isolation latency
+summaries include only detected/isolated events; undetected events remain
+visible without an invented latency. Reset-aborted requests are retained in
+masking and unsafe-output evaluation where applicable, but are excluded only
+from the response-completion and model-service denominators specified in
+Section 5.3. Degraded cycle sampling excludes cycles where reset was sampled;
+transaction sampling uses the recorded pre-close mode and includes only
+handshaken transactions with a close observation.
+
+The manifest's B3 masking set includes D-only standby-shadow/qualification
+fault transactions where the active output path is expected to remain golden;
+it excludes post-isolation active faults without a matching pair and
+multi-fault scenarios. These are predeclared from the B3 stimulus and the
+output-masking definition, not inferred from whether a response happened to
+be correct.
