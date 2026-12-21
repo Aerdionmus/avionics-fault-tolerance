@@ -2049,6 +2049,9 @@ begin
             );
             response_ready <= '0';
             wait for 1 ns;
+            if SENSITIVITY_ONLY then
+                observe_adapted_valid;
+            end if;
             assert response_valid = '0' and sample_ready = '1'
                 report "B2 response handshake did not release transaction"
                 severity failure;
@@ -2557,6 +2560,13 @@ begin
                            replica_slot(transaction_count, 0)
                        ).adapted_valid_asserted
                     report "B2 sensitivity delayed response was not observed"
+                    severity failure;
+                assert replica_records(
+                           replica_slot(transaction_count, 0)
+                       ).adapted_valid_assert_cycle =
+                           transactions(transaction_count).accepted_cycle +
+                           delay_index
+                    report "B2 sensitivity adapted-valid cycle differs from its commanded delay"
                     severity failure;
                 if system_mode = MODE_DEGRADED_DUPLEX then
                     expected_quality := RESULT_QUALITY_DEGRADED;

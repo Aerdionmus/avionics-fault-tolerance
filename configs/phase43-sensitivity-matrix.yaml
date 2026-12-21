@@ -27,7 +27,7 @@ profiles:
         run_id: phase43-b2-w3-m2
         parameters: {w: 3, m: 2}
       - entry_id: B2-W2-M1
-        run_id: phase43-b2-w2-m1
+        run_id: phase43-b2-w2-m1-r2
         parameters: {w: 2, m: 1}
       - entry_id: B2-W2-M3
         run_id: phase43-b2-w2-m3
