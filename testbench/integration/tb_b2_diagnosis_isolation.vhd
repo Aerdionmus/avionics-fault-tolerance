@@ -7,11 +7,12 @@ use work.avft_types_pkg.all;
 entity tb_b2_diagnosis_isolation is
     generic (
         W                : positive range 1 to 255 := 2;
-        M                : positive range 2 to 255 := 2;
+        M                : positive range 1 to 255 := 2;
         CAL_OFFSET       : natural range 0 to 65535 := 16;
         OUTPUT_DIRECTORY : string := "";
         RUN_ID           : string := "";
-        SCENARIO_ID      : string := "B2_DIRECTED_DIAGNOSIS_ISOLATION"
+        SCENARIO_ID      : string := "B2_DIRECTED_DIAGNOSIS_ISOLATION";
+        SENSITIVITY_ONLY : boolean := false
     );
 end entity tb_b2_diagnosis_isolation;
 
@@ -336,6 +337,17 @@ architecture test of tb_b2_diagnosis_isolation is
             delay_cycles      => 0
         );
     end function stale_profile;
+
+    function delayed_profile(cycles_value : natural) return fault_profile_t is
+    begin
+        return (
+            enabled           => '0',
+            fault_type        => "00",
+            data_xor_mask     => (others => '0'),
+            sequence_xor_mask => (others => '0'),
+            delay_cycles      => cycles_value
+        );
+    end function delayed_profile;
 
     function decimal_text(value : natural) return string is
         variable reversed_digits : string(1 to 32);
@@ -877,6 +889,7 @@ begin
         variable restoration_count           : natural := 0;
         variable request_accept_event_count  : natural := 0;
         variable isolation_event_count       : natural := 0;
+        variable sensitivity_window_isolations : natural := 0;
         variable reset_abort_event_count     : natural := 0;
         variable reset_termination_count     : natural := 0;
         variable reset_assertion_event_count : natural := 0;
@@ -915,6 +928,7 @@ begin
         variable expected_active_mask        : std_logic_vector(3 downto 0);
         variable expected_isolated_mask      : std_logic_vector(3 downto 0);
         variable expected_suspect_mask       : std_logic_vector(3 downto 0);
+        variable derive_window_vote          : boolean := false;
         variable state_association_ids       : fault_id_array_t;
         variable state_association_profiles  : fault_profile_array_t;
         file transactions_file              : text;
@@ -1577,7 +1591,15 @@ begin
             variable target_state_ids : fault_id_array_t;
             variable target_state_profiles : fault_profile_array_t;
             variable lane_isolated : boolean;
+            variable effective_diagnostic : std_logic;
+            variable effective_outlier_valid : std_logic;
+            variable effective_outlier_id : std_logic_vector(1 downto 0);
+            variable effective_quality : result_quality_t;
         begin
+            effective_diagnostic := expected_diagnostic;
+            effective_outlier_valid := expected_outlier_valid;
+            effective_outlier_id := expected_outlier_id;
+            effective_quality := expected_quality;
             wait until falling_edge(clk);
             assert sample_ready = '1' and response_valid = '0' and
                    response_ready = '0' and rst_n = '1'
@@ -1798,6 +1820,29 @@ begin
             loop
                 advance_rising_edge;
                 if transaction_close = '1' then
+                    if derive_window_vote then
+                        assert adapted_valid(1) = '1' and
+                               adapted_valid(2) = '1' and
+                               adapted_sequence_id(1) = accepted_sequence and
+                               adapted_sequence_id(2) = accepted_sequence and
+                               adapted_data(1) = accepted_golden and
+                               adapted_data(2) = accepted_golden
+                            report "B2 sensitivity window lost the matching B/C pair at close"
+                            severity failure;
+                        if adapted_valid(0) = '1' and
+                           adapted_sequence_id(0) = accepted_sequence and
+                           adapted_data(0) = accepted_golden then
+                            effective_diagnostic := '0';
+                            effective_outlier_valid := '0';
+                        else
+                            effective_diagnostic := '1';
+                            effective_outlier_valid := '1';
+                            effective_outlier_id := "00";
+                        end if;
+                        if M = 1 and effective_outlier_valid = '1' then
+                            effective_quality := RESULT_QUALITY_DEGRADED;
+                        end if;
+                    end if;
                     assert not transactions(transaction_count).close_observed
                         report "B2 observed duplicate transaction close"
                         severity failure;
@@ -1827,14 +1872,14 @@ begin
                 severity failure;
             assert response_sequence_id = accepted_sequence and
                    result_valid = expected_valid and
-                   diagnostic_event = expected_diagnostic and
-                   outlier_id_valid_out = expected_outlier_valid
+                   diagnostic_event = effective_diagnostic and
+                   outlier_id_valid_out = effective_outlier_valid
                 report "B2 response/diagnosis differs from directed expectation"
                 severity failure;
             if expected_valid = '1' then
                 assert expected_data = accepted_golden and
                        result_data = expected_data and
-                       result_quality = expected_quality
+                result_quality = effective_quality
                     report "B2 voted result/quality is incorrect"
                     severity failure;
             else
@@ -1843,8 +1888,8 @@ begin
                     report "B2 invalid result fields are incorrect"
                     severity failure;
             end if;
-            if expected_outlier_valid = '1' then
-                assert outlier_id_out = expected_outlier_id
+            if effective_outlier_valid = '1' then
+                assert outlier_id_out = effective_outlier_id
                     report "B2 reported the wrong unique outlier"
                     severity failure;
             end if;
@@ -2411,11 +2456,19 @@ begin
         variable no_profiles : fault_profile_array_t := NORMAL_PROFILES;
         variable sample_value : std_logic_vector(15 downto 0);
         variable expected_event_count : natural;
+        variable expected_quality : result_quality_t;
+        variable expected_diagnostic : std_logic;
+        variable expected_outlier_valid : std_logic;
+        variable expected_mode : system_mode_t;
+        variable expected_post_active : std_logic_vector(3 downto 0);
+        variable expected_post_isolated : std_logic_vector(3 downto 0);
     begin
-        assert 26 + (3 * M) <= MAX_TRANSACTIONS
+        assert (SENSITIVITY_ONLY or M >= 2) and
+               (SENSITIVITY_ONLY or 26 + (3 * M) <= MAX_TRANSACTIONS)
             report "B2 directed suite transaction capacity is insufficient"
             severity failure;
-        assert (26 + (3 * M)) * LANE_COUNT <= MAX_REPLICA_RECORDS
+        assert SENSITIVITY_ONLY or
+               (26 + (3 * M)) * LANE_COUNT <= MAX_REPLICA_RECORDS
             report "B2 directed suite replica-record capacity is insufficient"
             severity failure;
 
@@ -2434,6 +2487,194 @@ begin
         advance_rising_edge;
         reset_b2_system;
 
+        if SENSITIVITY_ONLY then
+            for delay_index in 1 to 3 loop
+                profile_set := NORMAL_PROFILES;
+                profile_set(0) := delayed_profile(delay_index);
+                derive_window_vote := true;
+                submit_transaction(
+                    std_logic_vector(to_unsigned(16#7600# + delay_index * 16, 16)),
+                    profile_set,
+                    '1',
+                    golden_result(
+                        std_logic_vector(to_unsigned(16#7600# + delay_index * 16, 16)),
+                        CAL_OFFSET
+                    ),
+                    RESULT_QUALITY_NOMINAL,
+                    '0',
+                    '0',
+                    "00"
+                );
+                derive_window_vote := false;
+                assert transactions(transaction_count).close_cycle =
+                           transactions(transaction_count).accepted_cycle + W and
+                       replica_records(
+                           replica_slot(transaction_count, 0)
+                       ).commanded_profile.delay_cycles = delay_index
+                    report "B2 sensitivity delay did not retain its absolute timing/profile"
+                    severity failure;
+                if transactions(transaction_count).outlier_id_valid_value = '1' then
+                    if M = 1 then
+                        sensitivity_window_isolations :=
+                            sensitivity_window_isolations + 1;
+                        assert transactions(transaction_count).post_close_mode =
+                                   MODE_DEGRADED_DUPLEX and
+                               transactions(transaction_count).post_close_active_mask =
+                                   "0110" and
+                               transactions(transaction_count).post_close_isolated_mask =
+                                   "0001"
+                            report "B2 M=1 sensitivity did not isolate on the observed unique outlier"
+                            severity failure;
+                    else
+                        assert transactions(transaction_count).post_close_mode =
+                                   MODE_TRIPLEX_SUSPECT and
+                               transactions(transaction_count).post_close_active_mask =
+                                   INITIAL_ACTIVE_MASK and
+                               transactions(transaction_count).post_close_suspect_mask =
+                                   "0001"
+                            report "B2 delayed unique outlier caused an unexpected isolation"
+                            severity failure;
+                    end if;
+                else
+                    assert transactions(transaction_count).post_close_mode =
+                               MODE_TRIPLEX_NOMINAL and
+                           transactions(transaction_count).post_close_active_mask =
+                               INITIAL_ACTIVE_MASK and
+                           transactions(transaction_count).post_close_suspect_mask =
+                               "0000"
+                        report "B2 in-window delayed response caused an unexpected state transition"
+                        severity failure;
+                end if;
+                for settle_cycle in 1 to 4 loop
+                    exit when replica_records(
+                        replica_slot(transaction_count, 0)
+                    ).adapted_valid_asserted;
+                    advance_rising_edge;
+                    wait for 1 ns;
+                    observe_adapted_valid;
+                end loop;
+                assert replica_records(
+                           replica_slot(transaction_count, 0)
+                       ).adapted_valid_asserted
+                    report "B2 sensitivity delayed response was not observed"
+                    severity failure;
+                if system_mode = MODE_DEGRADED_DUPLEX then
+                    expected_quality := RESULT_QUALITY_DEGRADED;
+                else
+                    expected_quality := RESULT_QUALITY_NOMINAL;
+                end if;
+                submit_transaction(
+                    std_logic_vector(to_unsigned(16#7608# + delay_index * 16, 16)),
+                    NORMAL_PROFILES,
+                    '1',
+                    golden_result(
+                        std_logic_vector(to_unsigned(16#7608# + delay_index * 16, 16)),
+                        CAL_OFFSET
+                    ),
+                    expected_quality,
+                    '0',
+                    '0',
+                    "00"
+                );
+                reset_b2_system;
+            end loop;
+
+            for target in lane_index_t loop
+                reset_b2_system;
+                case target is
+                    when 0 =>
+                        current_outlier_id := "00";
+                        expected_active_mask := "0110";
+                        expected_isolated_mask := "0001";
+                    when 1 =>
+                        current_outlier_id := "01";
+                        expected_active_mask := "0101";
+                        expected_isolated_mask := "0010";
+                    when 2 =>
+                        current_outlier_id := "10";
+                        expected_active_mask := "0011";
+                        expected_isolated_mask := "0100";
+                end case;
+                profile_set := NORMAL_PROFILES;
+                profile_set(target) := data_profile(x"0001");
+                for mismatch_index in 1 to 4 loop
+                    if mismatch_index < M then
+                        expected_quality := RESULT_QUALITY_NOMINAL;
+                        expected_suspect_mask := expected_isolated_mask;
+                        expected_diagnostic := '1';
+                        expected_outlier_valid := '1';
+                        expected_mode := MODE_TRIPLEX_SUSPECT;
+                        expected_post_active := INITIAL_ACTIVE_MASK;
+                        expected_post_isolated := "0000";
+                    elsif mismatch_index = M then
+                        expected_quality := RESULT_QUALITY_DEGRADED;
+                        expected_suspect_mask := "0000";
+                        expected_diagnostic := '1';
+                        expected_outlier_valid := '1';
+                        expected_mode := MODE_DEGRADED_DUPLEX;
+                        expected_post_active := expected_active_mask;
+                        expected_post_isolated := expected_isolated_mask;
+                    else
+                        expected_quality := RESULT_QUALITY_DEGRADED;
+                        expected_suspect_mask := "0000";
+                        expected_diagnostic := '0';
+                        expected_outlier_valid := '0';
+                        expected_mode := MODE_DEGRADED_DUPLEX;
+                        expected_post_active := expected_active_mask;
+                        expected_post_isolated := expected_isolated_mask;
+                    end if;
+                    sample_value := std_logic_vector(
+                        to_unsigned(16#7100# + target * 16 + mismatch_index, 16)
+                    );
+                    submit_transaction(
+                        sample_value,
+                        profile_set,
+                        '1',
+                        golden_result(sample_value, CAL_OFFSET),
+                        expected_quality,
+                        expected_diagnostic,
+                        expected_outlier_valid,
+                        current_outlier_id
+                    );
+                    assert transactions(transaction_count).post_close_mode =
+                               expected_mode and
+                           transactions(transaction_count).post_close_active_mask =
+                               expected_post_active and
+                           transactions(transaction_count).post_close_suspect_mask =
+                               expected_suspect_mask and
+                           transactions(transaction_count).post_close_isolated_mask =
+                               expected_post_isolated
+                        report "B2 sensitivity M threshold changed state at the wrong close"
+                        severity failure;
+                end loop;
+                for suffix_index in 0 to 4 loop
+                    if suffix_index = 0 then
+                        profile_set := NORMAL_PROFILES;
+                    end if;
+                    sample_value := std_logic_vector(
+                        to_unsigned(16#7110# + target * 16 + suffix_index, 16)
+                    );
+                    submit_transaction(
+                        sample_value,
+                        NORMAL_PROFILES,
+                        '1',
+                        golden_result(sample_value, CAL_OFFSET),
+                        RESULT_QUALITY_DEGRADED,
+                        '0',
+                        '0',
+                        "00"
+                    );
+                    assert transactions(transaction_count).post_close_mode =
+                               MODE_DEGRADED_DUPLEX and
+                           transactions(transaction_count).post_close_active_mask =
+                               expected_active_mask and
+                           transactions(transaction_count).post_close_isolated_mask =
+                               expected_isolated_mask
+                        report "B2 sensitivity healthy suffix left degraded mode"
+                        severity failure;
+                end loop;
+            end loop;
+        else
         submit_transaction(
             x"FFFF", NORMAL_PROFILES, '1',
             golden_result(x"FFFF", CAL_OFFSET),
@@ -2743,16 +2984,21 @@ begin
                    "0000"
             report "B2 all-different cleanup did not preserve nominal triplex"
             severity failure;
+        end if;
 
-        assert transaction_count = 26 + (3 * M) and
+        assert ((SENSITIVITY_ONLY and transaction_count = 33) or
+                (not SENSITIVITY_ONLY and transaction_count = 26 + (3 * M))) and
                replica_record_count = transaction_count * LANE_COUNT
             report "B2 directed suite ended with unexpected record counts"
             severity failure;
-        assert activation_count = restoration_count + 1 and
-               activation_count = episode_count and episode_count = 16
+        assert ((SENSITIVITY_ONLY and activation_count = restoration_count and
+                 episode_count = 6) or
+                (not SENSITIVITY_ONLY and activation_count = restoration_count + 1 and
+                 episode_count = 16))
             report "B2 fault episodes were not restored or terminated exactly once"
             severity failure;
-        assert isolation_event_count = 3
+        assert isolation_event_count =
+                   3 + sensitivity_window_isolations
             report "B2 did not isolate exactly one replica in each target case"
             severity failure;
         for lane in lane_index_t loop
@@ -2844,9 +3090,10 @@ begin
         assert request_accept_event_count = transaction_count
             report "B2 accepted-request and REQUEST_ACCEPT event counts differ"
             severity failure;
-        assert reset_abort_event_count = 1 and
-               reset_termination_count = 1 and
-               reset_assertion_event_count = 1
+        assert (SENSITIVITY_ONLY and reset_abort_event_count = 0 and
+                reset_termination_count = 0 and reset_assertion_event_count = 0) or
+               (not SENSITIVITY_ONLY and reset_abort_event_count = 1 and
+                reset_termination_count = 1 and reset_assertion_event_count = 1)
             report "B2 reset-abort lifecycle evidence is incomplete"
             severity failure;
 

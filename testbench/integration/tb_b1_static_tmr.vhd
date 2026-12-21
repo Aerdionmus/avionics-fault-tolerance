@@ -8,6 +8,7 @@ entity tb_b1_static_tmr is
     generic (
         CAL_OFFSET      : natural range 0 to 65535 := 16;
         W               : positive range 1 to 255 := 2;
+        SENSITIVITY_ONLY : boolean := false;
         OUTPUT_DIRECTORY : string := "";
         RUN_ID           : string := "";
         SCENARIO_ID      : string := "B1_DIRECTED_STATIC_TMR_SUITE"
@@ -1278,6 +1279,73 @@ begin
             EDGE_PRE_FIRST_RISING
         );
 
+        if SENSITIVITY_ONLY then
+            advance_rising_edge;
+            wait until falling_edge(clk);
+            rst_n <= '0';
+            emit_unassociated_event(
+                EVENT_RESET_ASSERTED,
+                cycle_count,
+                0,
+                now,
+                EDGE_FALLING
+            );
+            advance_rising_edge;
+            wait until falling_edge(clk);
+            rst_n <= '1';
+            emit_unassociated_event(
+                EVENT_RESET_DEASSERTED,
+                cycle_count,
+                0,
+                now,
+                EDGE_FALLING
+            );
+            wait for 1 ns;
+            advance_rising_edge;
+
+            for delay_index in 1 to 3 loop
+                profile_set := NORMAL_PROFILES;
+                profile_set(0) := delayed_profile(delay_index);
+                submit_transaction(
+                    std_logic_vector(to_unsigned(16#7600# + delay_index * 16, 16)),
+                    profile_set,
+                    '1',
+                    golden_result(
+                        std_logic_vector(to_unsigned(16#7600# + delay_index * 16, 16)),
+                        CAL_OFFSET
+                    )
+                );
+                assert transactions(transaction_count).close_cycle =
+                           transactions(transaction_count).accepted_cycle + W and
+                       replica_records(
+                           replica_slot(transaction_count, 0)
+                       ).commanded_profile.delay_cycles = delay_index
+                    report "B1 sensitivity delay did not retain its absolute timing/profile"
+                    severity failure;
+                for settle_cycle in 1 to 4 loop
+                    exit when replica_records(
+                        replica_slot(transaction_count, 0)
+                    ).adapted_valid_asserted;
+                    advance_rising_edge;
+                    wait for 1 ns;
+                    observe_adapted_valid;
+                end loop;
+                assert replica_records(
+                           replica_slot(transaction_count, 0)
+                       ).adapted_valid_asserted
+                    report "B1 sensitivity delayed response was not observed"
+                    severity failure;
+                submit_transaction(
+                    std_logic_vector(to_unsigned(16#7608# + delay_index * 16, 16)),
+                    NORMAL_PROFILES,
+                    '1',
+                    golden_result(
+                        std_logic_vector(to_unsigned(16#7608# + delay_index * 16, 16)),
+                        CAL_OFFSET
+                    )
+                );
+            end loop;
+        else
         advance_rising_edge;
         wait until falling_edge(clk);
         rst_n <= '0';
@@ -1518,15 +1586,20 @@ begin
             x"FFFF", NORMAL_PROFILES, '1',
             golden_result(x"FFFF", CAL_OFFSET)
         );
+        end if;
 
-        assert transaction_count = 43 and
+        assert ((SENSITIVITY_ONLY and transaction_count = 6) or
+                (not SENSITIVITY_ONLY and transaction_count = 43)) and
                replica_record_count = transaction_count * REPLICA_COUNT
             report "B1 directed suite ended with unexpected record counts"
             severity failure;
         assert activation_count = restoration_count and
                activation_count = episode_count and
-               ((W = 1 and episode_count = 18) or
+               ((SENSITIVITY_ONLY and episode_count = 3) or
+                (not SENSITIVITY_ONLY and W = 1 and episode_count = 18) or
+                (not SENSITIVITY_ONLY and
                 (W > 1 and episode_count = 19))
+               )
             report "B1 fault episodes were not restored exactly once"
             severity failure;
         for transaction_index in 1 to transaction_count loop

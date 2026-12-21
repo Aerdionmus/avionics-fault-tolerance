@@ -13,7 +13,8 @@ entity tb_avft_core is
         OUTPUT_DIRECTORY             : string := "";
         RUN_ID                       : string := "";
         PROFILE_ID                   : string := "B3";
-        SCENARIO_ID                  : string := "B3_DIRECTED_INTEGRATION_SUITE"
+        SCENARIO_ID                  : string := "B3_DIRECTED_INTEGRATION_SUITE";
+        SENSITIVITY_ONLY             : boolean := false
     );
 end entity tb_avft_core;
 
@@ -1604,7 +1605,8 @@ architecture test of tb_avft_core is
         signal fault_type_c_signal : inout std_logic_vector(1 downto 0);
         signal data_xor_mask_c_signal : inout std_logic_vector(15 downto 0);
         signal sequence_xor_mask_c_signal : inout std_logic_vector(15 downto 0);
-        signal delay_cycles_c_signal : inout natural range 0 to 255
+        signal delay_cycles_c_signal : inout natural range 0 to 255;
+        d_suppressed : in boolean := false
     ) is
         variable expected_data : std_logic_vector(15 downto 0);
         variable response_seen : boolean;
@@ -1647,12 +1649,22 @@ architecture test of tb_avft_core is
         assert request_accept = '1' and
                fault_enable_a = '0' and fault_type_a = "00" and
                data_xor_mask_a = x"0000" and sequence_xor_mask_a = x"0000" and
-               delay_cycles_a = 0 and
-               fault_enable_d = '0' and fault_type_d = "00" and
-               data_xor_mask_d = x"0000" and sequence_xor_mask_d = x"0000" and
-               delay_cycles_d = 0
+               delay_cycles_a = 0
             report scenario_name & ": A or D was not configured normally"
             severity error;
+        if d_suppressed then
+            assert fault_enable_d = '1' and fault_type_d = "10" and
+                   data_xor_mask_d = x"0000" and
+                   sequence_xor_mask_d = x"0000" and delay_cycles_d = 0
+                report scenario_name & ": D suppression was not retained"
+                severity error;
+        else
+            assert fault_enable_d = '0' and fault_type_d = "00" and
+                   data_xor_mask_d = x"0000" and
+                   sequence_xor_mask_d = x"0000" and delay_cycles_d = 0
+                report scenario_name & ": D was not configured normally"
+                severity error;
+        end if;
 
         if outlier_replica_id = REPLICA_B_ID then
             assert fault_enable_b_signal = '1' and fault_type_b_signal = "01" and
@@ -1696,17 +1708,25 @@ architecture test of tb_avft_core is
         assert adapter_a_valid = '1' and
                adapter_b_valid = '1' and
                adapter_c_valid = '1' and
-               adapter_d_valid = '1' and
                adapter_a_sequence_id = sequence_value and
                adapter_b_sequence_id = sequence_value and
-               adapter_c_sequence_id = sequence_value and
-               adapter_d_sequence_id = sequence_value
+               adapter_c_sequence_id = sequence_value
             report scenario_name & ": A/B/C records were not valid for the request before close"
             severity error;
-        assert adapter_a_data = expected_data and
-               adapter_d_data = expected_data
-            report scenario_name & ": normal A or standby D did not provide the golden result"
+        assert adapter_a_data = expected_data
+            report scenario_name & ": normal A did not provide the golden result"
             severity error;
+        if d_suppressed then
+            assert adapter_d_valid = '0'
+                report scenario_name & ": D suppression did not block qualification"
+                severity error;
+        else
+            assert adapter_d_valid = '1' and
+                   adapter_d_sequence_id = sequence_value and
+                   adapter_d_data = expected_data
+                report scenario_name & ": normal standby D did not provide the golden result"
+                severity error;
+        end if;
 
         if outlier_replica_id = REPLICA_B_ID then
             assert adapter_b_data = (expected_data xor x"0001") and
@@ -2061,6 +2081,16 @@ begin
         variable isolation_cause_fault_ids     : replica_fault_id_array_t :=
             (others => 0);
         variable accepted_profiles             : fault_profile_array_t :=
+            (others => NORMAL_FAULT_PROFILE);
+        variable late_adapter_pending          : std_logic_vector(3 downto 0) :=
+            (others => '0');
+        variable late_transaction_slot         : natural := 0;
+        variable late_transaction_index        : natural := 0;
+        variable late_transaction_sequence_id  : std_logic_vector(15 downto 0) :=
+            (others => '0');
+        variable late_transaction_fault_ids   : replica_fault_id_array_t :=
+            (others => 0);
+        variable late_transaction_profiles    : fault_profile_array_t :=
             (others => NORMAL_FAULT_PROFILE);
         variable current_transaction           : transaction_record_t :=
             EMPTY_TRANSACTION_RECORD;
@@ -2493,6 +2523,25 @@ begin
                             TX_RESPONSE_HANDSHAKEN;
                         transactions(current_transaction_slot) :=
                             current_transaction;
+                        late_adapter_pending := (others => '0');
+                        for replica_index in replica_index_t loop
+                            if accepted_profiles(replica_index).delay_cycles > 0 and
+                               not replica_records(
+                                   current_transaction_slot,
+                                   replica_index
+                               ).adapted_valid_asserted then
+                                late_adapter_pending(replica_index) := '1';
+                            end if;
+                        end loop;
+                        if late_adapter_pending /= "0000" then
+                            late_transaction_slot := current_transaction_slot;
+                            late_transaction_index :=
+                                current_transaction.transaction_index;
+                            late_transaction_sequence_id :=
+                                current_transaction.request_sequence_id;
+                            late_transaction_fault_ids := transaction_fault_ids;
+                            late_transaction_profiles := accepted_profiles;
+                        end if;
                         current_transaction_open := false;
                     end if;
 
@@ -2517,6 +2566,7 @@ begin
                     end if;
                 else
                     pending_reset_cycle := cycle_counter;
+                    late_adapter_pending := (others => '0');
                     pending_reset_time := now;
                     pending_reset_phase := EDGE_PRE_RISING;
                     for replica_index in replica_index_t loop
@@ -2846,6 +2896,50 @@ begin
                     end if;
                 end if;
 
+                if late_adapter_pending /= "0000" then
+                    for replica_index in replica_index_t loop
+                        if late_adapter_pending(replica_index) = '1' and
+                           adapter_valid_for_lane(replica_index) = '1' and
+                           adapted_replica_sample(replica_index).sequence_id =
+                               late_transaction_sequence_id then
+                            replica_records(
+                                late_transaction_slot,
+                                replica_index
+                            ).adapted_valid_asserted := true;
+                            replica_records(
+                                late_transaction_slot,
+                                replica_index
+                            ).adapted_valid_assert_cycle := post_edge_cycle;
+                            working_event_ids := (others => 0);
+                            working_event_ids(replica_index) :=
+                                late_transaction_fault_ids(replica_index);
+                            initialize_event(
+                                working_event,
+                                EVENT_ADAPTED_VALID_ASSERT,
+                                post_edge_cycle,
+                                late_transaction_index,
+                                now,
+                                EDGE_POST_RISING_SETTLED
+                            );
+                            working_event.replica_index := replica_index;
+                            working_event.fault_profile :=
+                                late_transaction_profiles(replica_index);
+                            emit_observation(
+                                event_records,
+                                event_record_count,
+                                next_event_index,
+                                event_signatures,
+                                observation_count,
+                                created_observation_id,
+                                working_event,
+                                working_event_ids,
+                                false
+                            );
+                            late_adapter_pending(replica_index) := '0';
+                        end if;
+                    end loop;
+                end if;
+
                 transition_fault_ids := transaction_fault_ids;
                 for replica_index in replica_index_t loop
                     if transition_fault_ids(replica_index) = 0 then
@@ -3113,6 +3207,9 @@ begin
             end if;
 
             if simulation_done'event and simulation_done = '1' then
+                assert late_adapter_pending = "0000"
+                    report "A delayed adapter response was not recorded before run end"
+                    severity failure;
                 if current_transaction_open then
                     if current_transaction.response_produced then
                         current_transaction.terminal_status :=
@@ -4056,11 +4153,179 @@ begin
         variable accepted_count       : natural := 0;
         variable completed_count      : natural := 0;
         variable persistent_sequence_id : unsigned(15 downto 0);
+        variable sensitivity_sample : std_logic_vector(15 downto 0);
+        variable sensitivity_sequence : std_logic_vector(15 downto 0);
+        variable target_active_mask : std_logic_vector(3 downto 0);
+        variable target_isolated_mask : std_logic_vector(3 downto 0);
+        variable target_suspect_mask : std_logic_vector(3 downto 0);
+        variable target_outlier_id : std_logic_vector(1 downto 0);
+        variable expected_sensitivity_mode : system_mode_t;
+        variable expected_sensitivity_quality : result_quality_t;
+        variable expected_sensitivity_diagnostic : std_logic;
+        variable expected_sensitivity_outlier : std_logic;
+
+        procedure sensitivity_reset(scenario_name : in string) is
+        begin
+            wait until falling_edge(clk);
+            rst_n <= '0';
+            sample_valid <= '0';
+            response_ready <= '0';
+            fault_enable_a <= '0';
+            fault_enable_b <= '0';
+            fault_enable_c <= '0';
+            fault_enable_d <= '0';
+            fault_type_a <= "00";
+            fault_type_b <= "00";
+            fault_type_c <= "00";
+            fault_type_d <= "00";
+            data_xor_mask_a <= (others => '0');
+            data_xor_mask_b <= (others => '0');
+            data_xor_mask_c <= (others => '0');
+            data_xor_mask_d <= (others => '0');
+            sequence_xor_mask_a <= (others => '0');
+            sequence_xor_mask_b <= (others => '0');
+            sequence_xor_mask_c <= (others => '0');
+            sequence_xor_mask_d <= (others => '0');
+            delay_cycles_a <= 0;
+            delay_cycles_b <= 0;
+            delay_cycles_c <= 0;
+            delay_cycles_d <= 0;
+            wait until rising_edge(clk);
+            wait for 1 ns;
+            check_reset_public_state(scenario_name);
+            wait until falling_edge(clk);
+            rst_n <= '1';
+            wait_for_nominal_after_reset(scenario_name);
+            assert active_replica_mask = "0111" and
+                   suspect_replica_mask = "0000" and
+                   isolated_replica_mask = "0000" and
+                   standby_ready = '0'
+                report scenario_name & ": reset release did not restore initial triplex"
+                severity error;
+        end procedure sensitivity_reset;
+
+        procedure sensitivity_submit_a(
+            scenario_name : in string;
+            sample_value : in std_logic_vector(15 downto 0);
+            sequence_value : in std_logic_vector(15 downto 0);
+            faulted : in boolean;
+            delay_value : in natural
+        ) is
+        begin
+            if faulted then
+                submit_initial_profile_and_wait(
+                    scenario_name, sample_value, sequence_value,
+                    '1', "01", x"0001", x"0000", delay_value, false,
+                    sample_data, sample_sequence_id, sample_valid,
+                    fault_enable_a, fault_type_a, data_xor_mask_a,
+                    sequence_xor_mask_a, delay_cycles_a
+                );
+            else
+                submit_initial_profile_and_wait(
+                    scenario_name, sample_value, sequence_value,
+                    '0', "00", x"0000", x"0000", delay_value, false,
+                    sample_data, sample_sequence_id, sample_valid,
+                    fault_enable_a, fault_type_a, data_xor_mask_a,
+                    sequence_xor_mask_a, delay_cycles_a
+                );
+            end if;
+        end procedure sensitivity_submit_a;
+
+        procedure sensitivity_submit_outlier(
+            target : in natural range 0 to 2;
+            scenario_name : in string;
+            sample_value : in std_logic_vector(15 downto 0);
+            sequence_value : in std_logic_vector(15 downto 0)
+        ) is
+        begin
+            if target = 0 then
+                sensitivity_submit_a(
+                    scenario_name, sample_value, sequence_value, true, 0
+                );
+            else
+                submit_initial_triplex_b_c_profile_and_wait(
+                    scenario_name,
+                    sample_value,
+                    sequence_value,
+                    std_logic_vector(to_unsigned(target, 2)),
+                    sample_data,
+                    sample_sequence_id,
+                    sample_valid,
+                    fault_enable_b,
+                    fault_type_b,
+                    data_xor_mask_b,
+                    sequence_xor_mask_b,
+                    delay_cycles_b,
+                    fault_enable_c,
+                    fault_type_c,
+                    data_xor_mask_c,
+                    sequence_xor_mask_c,
+                    delay_cycles_c,
+                    true
+                );
+            end if;
+        end procedure sensitivity_submit_outlier;
+
+        procedure sensitivity_submit_clean(
+            target : in natural range 0 to 2;
+            scenario_name : in string;
+            sample_value : in std_logic_vector(15 downto 0);
+            sequence_value : in std_logic_vector(15 downto 0);
+            d_suppressed : in boolean := true
+        ) is
+        begin
+            if target = 0 then
+                sensitivity_submit_a(
+                    scenario_name, sample_value, sequence_value, false, 0
+                );
+            else
+                submit_initial_triplex_b_c_profile_and_wait(
+                    scenario_name,
+                    sample_value,
+                    sequence_value,
+                    "00",
+                    sample_data,
+                    sample_sequence_id,
+                    sample_valid,
+                    fault_enable_b,
+                    fault_type_b,
+                    data_xor_mask_b,
+                    sequence_xor_mask_b,
+                    delay_cycles_b,
+                    fault_enable_c,
+                    fault_type_c,
+                    data_xor_mask_c,
+                    sequence_xor_mask_c,
+                    delay_cycles_c,
+                    d_suppressed
+                );
+            end if;
+        end procedure sensitivity_submit_clean;
+
+        procedure wait_for_sensitivity_a_record(
+            scenario_name : in string;
+            sequence_value : in std_logic_vector(15 downto 0)
+        ) is
+            variable record_seen : boolean := false;
+        begin
+            for wait_cycle in 1 to 6 loop
+                if adapter_a_valid = '1' and
+                   adapter_a_sequence_id = sequence_value then
+                    record_seen := true;
+                    exit;
+                end if;
+                wait until rising_edge(clk);
+                wait for 1 ns;
+            end loop;
+            assert record_seen
+                report scenario_name & ": delayed A record was not observed"
+                severity error;
+        end procedure wait_for_sensitivity_a_record;
     begin
-        assert MISMATCH_PERSISTENCE >= 2
+        assert SENSITIVITY_ONLY or MISMATCH_PERSISTENCE >= 2
             report "Transient and pre-threshold outlier tests require MISMATCH_PERSISTENCE >= 2"
             severity failure;
-        assert STANDBY_QUALIFY_SAMPLES >= 2
+        assert SENSITIVITY_ONLY or STANDBY_QUALIFY_SAMPLES >= 2
             report "Qualification-reset integration tests require STANDBY_QUALIFY_SAMPLES >= 2"
             severity failure;
 
@@ -4144,6 +4409,787 @@ begin
             report "standby_ready must be low in initial triplex"
             severity error;
 
+        if SENSITIVITY_ONLY then
+            for delay_index in 1 to 3 loop
+                sensitivity_sample := std_logic_vector(
+                    to_unsigned(16#8000# + delay_index * 16, 16)
+                );
+                sensitivity_sequence := std_logic_vector(
+                    to_unsigned(16#8100# + delay_index, 16)
+                );
+                sensitivity_submit_a(
+                    "W sensitivity fixed-delay case",
+                    sensitivity_sample,
+                    sensitivity_sequence,
+                    false,
+                    delay_index
+                );
+                assert result_valid = '1' and
+                       response_sequence_id = sensitivity_sequence and
+                       result_data = golden_result(sensitivity_sample, CAL_OFFSET)
+                    report "B3 W sensitivity response or active set was incorrect"
+                    severity error;
+                if outlier_id_valid_out = '1' then
+                    if MISMATCH_PERSISTENCE = 1 then
+                        assert result_quality = RESULT_QUALITY_DEGRADED and
+                               diagnostic_event = '1' and
+                               outlier_id_out = REPLICA_A_ID and
+                               system_mode = MODE_DEGRADED_DUPLEX and
+                               active_replica_mask = "0110" and
+                               suspect_replica_mask = "0000" and
+                               isolated_replica_mask = "0001"
+                            report "B3 M=1 delayed-validity close did not isolate after its response"
+                            severity error;
+                    else
+                        assert result_quality = RESULT_QUALITY_NOMINAL and
+                               diagnostic_event = '1' and
+                               outlier_id_out = REPLICA_A_ID and
+                               system_mode = MODE_TRIPLEX_SUSPECT and
+                               active_replica_mask = "0111" and
+                               suspect_replica_mask = "0001" and
+                               isolated_replica_mask = "0000"
+                            report "B3 delayed-validity diagnosis did not match the observed response"
+                            severity error;
+                    end if;
+                else
+                    assert result_quality = RESULT_QUALITY_NOMINAL and
+                           diagnostic_event = '0' and
+                           system_mode = MODE_TRIPLEX_NOMINAL and
+                           active_replica_mask = "0111" and
+                           suspect_replica_mask = "0000"
+                        report "B3 delayed-validity case caused an unexpected state transition"
+                        severity error;
+                end if;
+                consume_response(response_ready);
+                wait_for_sensitivity_a_record(
+                    "W sensitivity fixed-delay case",
+                    sensitivity_sequence
+                );
+                assert adapter_a_data =
+                           golden_result(sensitivity_sample, CAL_OFFSET)
+                    report "B3 delayed-validity record did not retain the current result"
+                    severity error;
+
+                sensitivity_sample := std_logic_vector(
+                    to_unsigned(16#8008# + delay_index * 16, 16)
+                );
+                sensitivity_sequence := std_logic_vector(
+                    to_unsigned(16#8110# + delay_index, 16)
+                );
+                sensitivity_submit_a(
+                    "W sensitivity restoration",
+                    sensitivity_sample,
+                    sensitivity_sequence,
+                    false,
+                    0
+                );
+                if isolated_replica_mask = "0001" then
+                    check_response(
+                        "W sensitivity restoration",
+                        sensitivity_sequence,
+                        golden_result(sensitivity_sample, CAL_OFFSET),
+                        RESULT_QUALITY_DEGRADED,
+                        '0',
+                        '0',
+                        "00",
+                        MODE_SPARE_QUALIFYING,
+                        "0110",
+                        "0000",
+                        "0001"
+                    );
+                else
+                    check_response(
+                        "W sensitivity restoration",
+                        sensitivity_sequence,
+                        golden_result(sensitivity_sample, CAL_OFFSET),
+                        RESULT_QUALITY_NOMINAL,
+                        '0',
+                        '0',
+                        "00",
+                        MODE_TRIPLEX_NOMINAL,
+                        "0111",
+                        "0000",
+                        "0000"
+                    );
+                end if;
+                consume_response(response_ready);
+                sensitivity_reset("W sensitivity case reset");
+            end loop;
+
+            if STANDBY_QUALIFY_SAMPLES > 1 then
+            for target in 0 to 2 loop
+                sensitivity_reset("M sensitivity target reset");
+                case target is
+                    when 0 =>
+                        target_active_mask := "0110";
+                        target_isolated_mask := "0001";
+                        target_suspect_mask := "0001";
+                        target_outlier_id := REPLICA_A_ID;
+                    when 1 =>
+                        target_active_mask := "0101";
+                        target_isolated_mask := "0010";
+                        target_suspect_mask := "0010";
+                        target_outlier_id := REPLICA_B_ID;
+                    when others =>
+                        target_active_mask := "0011";
+                        target_isolated_mask := "0100";
+                        target_suspect_mask := "0100";
+                        target_outlier_id := REPLICA_C_ID;
+                end case;
+                wait until falling_edge(clk);
+                fault_enable_d <= '1';
+                fault_type_d <= "10";
+                data_xor_mask_d <= (others => '0');
+                sequence_xor_mask_d <= (others => '0');
+                delay_cycles_d <= 0;
+
+                for mismatch_index in 1 to 9 loop
+                    sensitivity_sample := std_logic_vector(
+                        to_unsigned(16#7200# + target * 16 + mismatch_index, 16)
+                    );
+                    sensitivity_sequence := std_logic_vector(
+                        to_unsigned(16#8200# + target * 16 + mismatch_index, 16)
+                    );
+                    if mismatch_index <= 4 then
+                        sensitivity_submit_outlier(
+                            target,
+                            "M sensitivity fixed four-close episode",
+                            sensitivity_sample,
+                            sensitivity_sequence
+                        );
+                    else
+                        sensitivity_submit_clean(
+                            target,
+                            "M sensitivity restoration and healthy suffix",
+                            sensitivity_sample,
+                            sensitivity_sequence
+                        );
+                    end if;
+
+                    if mismatch_index < MISMATCH_PERSISTENCE then
+                        expected_sensitivity_quality := RESULT_QUALITY_NOMINAL;
+                        expected_sensitivity_mode := MODE_TRIPLEX_SUSPECT;
+                        expected_sensitivity_diagnostic := '1';
+                        expected_sensitivity_outlier := '1';
+                        check_response(
+                            "M sensitivity pre-threshold close",
+                            sensitivity_sequence,
+                            golden_result(sensitivity_sample, CAL_OFFSET),
+                            expected_sensitivity_quality,
+                            expected_sensitivity_diagnostic,
+                            expected_sensitivity_outlier,
+                            target_outlier_id,
+                            expected_sensitivity_mode,
+                            "0111",
+                            target_suspect_mask,
+                            "0000"
+                        );
+                    elsif mismatch_index = MISMATCH_PERSISTENCE then
+                        expected_sensitivity_quality := RESULT_QUALITY_DEGRADED;
+                        expected_sensitivity_mode := MODE_DEGRADED_DUPLEX;
+                        expected_sensitivity_diagnostic := '1';
+                        expected_sensitivity_outlier := '1';
+                        check_response(
+                            "M sensitivity isolation close",
+                            sensitivity_sequence,
+                            golden_result(sensitivity_sample, CAL_OFFSET),
+                            expected_sensitivity_quality,
+                            expected_sensitivity_diagnostic,
+                            expected_sensitivity_outlier,
+                            target_outlier_id,
+                            expected_sensitivity_mode,
+                            target_active_mask,
+                            "0000",
+                            target_isolated_mask
+                        );
+                    else
+                        expected_sensitivity_diagnostic := '0';
+                        expected_sensitivity_outlier := '0';
+                        expected_sensitivity_quality := RESULT_QUALITY_DEGRADED;
+                        expected_sensitivity_mode := MODE_SPARE_QUALIFYING;
+                        check_response(
+                            "M sensitivity healthy-survivor suffix",
+                            sensitivity_sequence,
+                            golden_result(sensitivity_sample, CAL_OFFSET),
+                            expected_sensitivity_quality,
+                            expected_sensitivity_diagnostic,
+                            expected_sensitivity_outlier,
+                            "00",
+                            expected_sensitivity_mode,
+                            target_active_mask,
+                            "0000",
+                            target_isolated_mask
+                        );
+                    end if;
+                    consume_response(response_ready);
+                end loop;
+
+                wait until falling_edge(clk);
+                fault_enable_d <= '0';
+                fault_type_d <= "00";
+                data_xor_mask_d <= (others => '0');
+                sequence_xor_mask_d <= (others => '0');
+                delay_cycles_d <= 0;
+                sensitivity_sample := x"72F0";
+                sensitivity_sequence := std_logic_vector(
+                    to_unsigned(16#82F0# + target, 16)
+                );
+                sensitivity_submit_clean(
+                    target,
+                    "M sensitivity first post-promotion transaction",
+                    sensitivity_sample,
+                    sensitivity_sequence,
+                    false
+                );
+                check_response(
+                    "M sensitivity restored-standby transaction",
+                    sensitivity_sequence,
+                    golden_result(sensitivity_sample, CAL_OFFSET),
+                    RESULT_QUALITY_DEGRADED,
+                    '0',
+                    '0',
+                    "00",
+                    MODE_SPARE_QUALIFYING,
+                    target_active_mask,
+                    "0000",
+                    target_isolated_mask
+                );
+                consume_response(response_ready);
+            end loop;
+            end if;
+
+            sensitivity_reset("Q sensitivity scenario reset");
+            wait until falling_edge(clk);
+            fault_enable_d <= '1';
+            fault_type_d <= "10";
+            data_xor_mask_d <= (others => '0');
+            sequence_xor_mask_d <= (others => '0');
+            delay_cycles_d <= 0;
+            for mismatch_index in 1 to 4 loop
+                sensitivity_sample := std_logic_vector(
+                    to_unsigned(16#9000# + mismatch_index, 16)
+                );
+                sensitivity_sequence := std_logic_vector(
+                    to_unsigned(16#9100# + mismatch_index, 16)
+                );
+                sensitivity_submit_a(
+                    "Q sensitivity fixed A isolation episode",
+                    sensitivity_sample,
+                    sensitivity_sequence,
+                    true,
+                    0
+                );
+                if mismatch_index < MISMATCH_PERSISTENCE then
+                    check_response(
+                        "Q sensitivity pre-threshold close",
+                        sensitivity_sequence,
+                        golden_result(sensitivity_sample, CAL_OFFSET),
+                        RESULT_QUALITY_NOMINAL,
+                        '1',
+                        '1',
+                        REPLICA_A_ID,
+                        MODE_TRIPLEX_SUSPECT,
+                        "0111",
+                        "0001",
+                        "0000"
+                    );
+                elsif mismatch_index = MISMATCH_PERSISTENCE then
+                    check_response(
+                        "Q sensitivity isolation close",
+                        sensitivity_sequence,
+                        golden_result(sensitivity_sample, CAL_OFFSET),
+                        RESULT_QUALITY_DEGRADED,
+                        '1',
+                        '1',
+                        REPLICA_A_ID,
+                        MODE_DEGRADED_DUPLEX,
+                        "0110",
+                        "0000",
+                        "0001"
+                    );
+                else
+                    check_response(
+                        "Q sensitivity qualification blocked by D",
+                        sensitivity_sequence,
+                        golden_result(sensitivity_sample, CAL_OFFSET),
+                        RESULT_QUALITY_DEGRADED,
+                        '0',
+                        '0',
+                        "00",
+                        MODE_SPARE_QUALIFYING,
+                        "0110",
+                        "0000",
+                        "0001"
+                    );
+                end if;
+                consume_response(response_ready);
+            end loop;
+
+            sensitivity_sample := x"9040";
+            sensitivity_sequence := x"9140";
+            sensitivity_submit_a(
+                "Q sensitivity A restoration while D is suppressed",
+                sensitivity_sample,
+                sensitivity_sequence,
+                false,
+                0
+            );
+            check_response(
+                "Q sensitivity A restoration while D is suppressed",
+                sensitivity_sequence,
+                golden_result(sensitivity_sample, CAL_OFFSET),
+                RESULT_QUALITY_DEGRADED,
+                '0',
+                '0',
+                "00",
+                MODE_SPARE_QUALIFYING,
+                "0110",
+                "0000",
+                "0001"
+            );
+            consume_response(response_ready);
+
+            persistent_sequence_id := to_unsigned(16#9150#, 16);
+            submit_duplex_and_wait_for_response(
+                "Q sensitivity initial failed qualification close",
+                x"9050",
+                std_logic_vector(persistent_sequence_id),
+                false,
+                true,
+                false,
+                sample_data,
+                sample_sequence_id,
+                sample_valid,
+                fault_enable_b,
+                fault_type_b,
+                data_xor_mask_b,
+                sequence_xor_mask_b,
+                delay_cycles_b,
+                fault_enable_d,
+                fault_type_d,
+                data_xor_mask_d,
+                sequence_xor_mask_d,
+                delay_cycles_d
+            );
+            check_response(
+                "Q sensitivity initial failed qualification close",
+                std_logic_vector(persistent_sequence_id),
+                golden_result(x"9050", CAL_OFFSET),
+                RESULT_QUALITY_DEGRADED,
+                '0',
+                '0',
+                "00",
+                MODE_SPARE_QUALIFYING,
+                "0110",
+                "0000",
+                "0001"
+            );
+            consume_response(response_ready);
+
+            for qualification_index in 1 to 5 loop
+                persistent_sequence_id :=
+                    persistent_sequence_id + to_unsigned(1, 16);
+                submit_duplex_and_wait_for_response(
+                    "Q sensitivity fixed five-success sequence",
+                    std_logic_vector(to_unsigned(16#9050# + qualification_index, 16)),
+                    std_logic_vector(persistent_sequence_id),
+                    false,
+                    false,
+                    qualification_index = STANDBY_QUALIFY_SAMPLES,
+                    sample_data,
+                    sample_sequence_id,
+                    sample_valid,
+                    fault_enable_b,
+                    fault_type_b,
+                    data_xor_mask_b,
+                    sequence_xor_mask_b,
+                    delay_cycles_b,
+                    fault_enable_d,
+                    fault_type_d,
+                    data_xor_mask_d,
+                    sequence_xor_mask_d,
+                    delay_cycles_d
+                );
+                if qualification_index < STANDBY_QUALIFY_SAMPLES then
+                    check_response(
+                        "Q sensitivity qualification progress",
+                        std_logic_vector(persistent_sequence_id),
+                        golden_result(
+                            std_logic_vector(to_unsigned(16#9050# + qualification_index, 16)),
+                            CAL_OFFSET
+                        ),
+                        RESULT_QUALITY_DEGRADED,
+                        '0',
+                        '0',
+                        "00",
+                        MODE_SPARE_QUALIFYING,
+                        "0110",
+                        "0000",
+                        "0001"
+                    );
+                elsif qualification_index = STANDBY_QUALIFY_SAMPLES then
+                    check_response(
+                        "Q sensitivity promotion close",
+                        std_logic_vector(persistent_sequence_id),
+                        golden_result(
+                            std_logic_vector(to_unsigned(16#9050# + qualification_index, 16)),
+                            CAL_OFFSET
+                        ),
+                        RESULT_QUALITY_DEGRADED,
+                        '1',
+                        '0',
+                        "00",
+                        MODE_TRIPLEX_RECOVERED,
+                        "1110",
+                        "0000",
+                        "0001"
+                    );
+                else
+                    check_response(
+                        "Q sensitivity post-promotion close",
+                        std_logic_vector(persistent_sequence_id),
+                        golden_result(
+                            std_logic_vector(to_unsigned(16#9050# + qualification_index, 16)),
+                            CAL_OFFSET
+                        ),
+                        RESULT_QUALITY_NOMINAL,
+                        '0',
+                        '0',
+                        "00",
+                        MODE_TRIPLEX_RECOVERED,
+                        "1110",
+                        "0000",
+                        "0001"
+                    );
+                end if;
+                consume_response(response_ready);
+            end loop;
+
+            persistent_sequence_id := to_unsigned(16#9160#, 16);
+            submit_duplex_and_wait_for_response(
+                "Q sensitivity first transaction after promotion",
+                x"9060",
+                std_logic_vector(persistent_sequence_id),
+                false,
+                false,
+                false,
+                sample_data,
+                sample_sequence_id,
+                sample_valid,
+                fault_enable_b,
+                fault_type_b,
+                data_xor_mask_b,
+                sequence_xor_mask_b,
+                delay_cycles_b,
+                fault_enable_d,
+                fault_type_d,
+                data_xor_mask_d,
+                sequence_xor_mask_d,
+                delay_cycles_d
+            );
+            check_response(
+                "Q sensitivity first transaction after promotion",
+                std_logic_vector(persistent_sequence_id),
+                golden_result(x"9060", CAL_OFFSET),
+                RESULT_QUALITY_NOMINAL,
+                '0',
+                '0',
+                "00",
+                MODE_TRIPLEX_RECOVERED,
+                "1110",
+                "0000",
+                "0001"
+            );
+            consume_response(response_ready);
+
+            if STANDBY_QUALIFY_SAMPLES > 1 then
+                sensitivity_reset("Q sensitivity partial-streak reset");
+                wait until falling_edge(clk);
+                fault_enable_d <= '1';
+                fault_type_d <= "10";
+                for mismatch_index in 1 to 4 loop
+                    sensitivity_sample := std_logic_vector(
+                        to_unsigned(16#9200# + mismatch_index, 16)
+                    );
+                    sensitivity_sequence := std_logic_vector(
+                        to_unsigned(16#9300# + mismatch_index, 16)
+                    );
+                    sensitivity_submit_a(
+                        "Q sensitivity partial-streak isolation setup",
+                        sensitivity_sample,
+                        sensitivity_sequence,
+                        true,
+                        0
+                    );
+                    if mismatch_index < MISMATCH_PERSISTENCE then
+                        check_response(
+                            "Q sensitivity partial-streak pre-threshold",
+                            sensitivity_sequence,
+                            golden_result(sensitivity_sample, CAL_OFFSET),
+                            RESULT_QUALITY_NOMINAL,
+                            '1',
+                            '1',
+                            REPLICA_A_ID,
+                            MODE_TRIPLEX_SUSPECT,
+                            "0111",
+                            "0001",
+                            "0000"
+                        );
+                    elsif mismatch_index = MISMATCH_PERSISTENCE then
+                        check_response(
+                            "Q sensitivity partial-streak isolation",
+                            sensitivity_sequence,
+                            golden_result(sensitivity_sample, CAL_OFFSET),
+                            RESULT_QUALITY_DEGRADED,
+                            '1',
+                            '1',
+                            REPLICA_A_ID,
+                            MODE_DEGRADED_DUPLEX,
+                            "0110",
+                            "0000",
+                            "0001"
+                        );
+                    else
+                        check_response(
+                            "Q sensitivity partial-streak blocked by D",
+                            sensitivity_sequence,
+                            golden_result(sensitivity_sample, CAL_OFFSET),
+                            RESULT_QUALITY_DEGRADED,
+                            '0',
+                            '0',
+                            "00",
+                            MODE_SPARE_QUALIFYING,
+                            "0110",
+                            "0000",
+                            "0001"
+                        );
+                    end if;
+                    consume_response(response_ready);
+                end loop;
+                sensitivity_sample := x"9240";
+                sensitivity_sequence := x"9340";
+                sensitivity_submit_a(
+                    "Q sensitivity partial-streak A restoration",
+                    sensitivity_sample,
+                    sensitivity_sequence,
+                    false,
+                    0
+                );
+                check_response(
+                    "Q sensitivity partial-streak A restoration",
+                    sensitivity_sequence,
+                    golden_result(sensitivity_sample, CAL_OFFSET),
+                    RESULT_QUALITY_DEGRADED,
+                    '0',
+                    '0',
+                    "00",
+                    MODE_SPARE_QUALIFYING,
+                    "0110",
+                    "0000",
+                    "0001"
+                );
+                consume_response(response_ready);
+                for qualification_index in 1 to STANDBY_QUALIFY_SAMPLES - 1 loop
+                    persistent_sequence_id :=
+                        to_unsigned(16#9350# + qualification_index, 16);
+                    submit_duplex_and_wait_for_response(
+                        "Q sensitivity partial qualifying prefix",
+                        std_logic_vector(to_unsigned(16#9250# + qualification_index, 16)),
+                        std_logic_vector(persistent_sequence_id),
+                        false,
+                        false,
+                        false,
+                        sample_data,
+                        sample_sequence_id,
+                        sample_valid,
+                        fault_enable_b,
+                        fault_type_b,
+                        data_xor_mask_b,
+                        sequence_xor_mask_b,
+                        delay_cycles_b,
+                        fault_enable_d,
+                        fault_type_d,
+                        data_xor_mask_d,
+                        sequence_xor_mask_d,
+                        delay_cycles_d
+                    );
+                    check_response(
+                        "Q sensitivity partial qualifying prefix",
+                        std_logic_vector(persistent_sequence_id),
+                        golden_result(
+                            std_logic_vector(to_unsigned(16#9250# + qualification_index, 16)),
+                            CAL_OFFSET
+                        ),
+                        RESULT_QUALITY_DEGRADED,
+                        '0',
+                        '0',
+                        "00",
+                        MODE_SPARE_QUALIFYING,
+                        "0110",
+                        "0000",
+                        "0001"
+                    );
+                    consume_response(response_ready);
+                end loop;
+                persistent_sequence_id := to_unsigned(16#9360#, 16);
+                submit_duplex_and_wait_for_response(
+                    "Q sensitivity failed partial streak",
+                    x"9260",
+                    std_logic_vector(persistent_sequence_id),
+                    false,
+                    true,
+                    false,
+                    sample_data,
+                    sample_sequence_id,
+                    sample_valid,
+                    fault_enable_b,
+                    fault_type_b,
+                    data_xor_mask_b,
+                    sequence_xor_mask_b,
+                    delay_cycles_b,
+                    fault_enable_d,
+                    fault_type_d,
+                    data_xor_mask_d,
+                    sequence_xor_mask_d,
+                    delay_cycles_d
+                );
+                check_response(
+                    "Q sensitivity failed partial streak",
+                    std_logic_vector(persistent_sequence_id),
+                    golden_result(x"9260", CAL_OFFSET),
+                    RESULT_QUALITY_DEGRADED,
+                    '0',
+                    '0',
+                    "00",
+                    MODE_SPARE_QUALIFYING,
+                    "0110",
+                    "0000",
+                    "0001"
+                );
+                consume_response(response_ready);
+                for qualification_index in 1 to 5 loop
+                    persistent_sequence_id :=
+                        to_unsigned(16#9370# + qualification_index, 16);
+                    submit_duplex_and_wait_for_response(
+                        "Q sensitivity post-failure fixed success sequence",
+                        std_logic_vector(to_unsigned(16#9270# + qualification_index, 16)),
+                        std_logic_vector(persistent_sequence_id),
+                        false,
+                        false,
+                        qualification_index = STANDBY_QUALIFY_SAMPLES,
+                        sample_data,
+                        sample_sequence_id,
+                        sample_valid,
+                        fault_enable_b,
+                        fault_type_b,
+                        data_xor_mask_b,
+                        sequence_xor_mask_b,
+                        delay_cycles_b,
+                        fault_enable_d,
+                        fault_type_d,
+                        data_xor_mask_d,
+                        sequence_xor_mask_d,
+                        delay_cycles_d
+                    );
+                    if qualification_index < STANDBY_QUALIFY_SAMPLES then
+                        check_response(
+                            "Q sensitivity post-failure progress",
+                            std_logic_vector(persistent_sequence_id),
+                            golden_result(
+                                std_logic_vector(to_unsigned(16#9270# + qualification_index, 16)),
+                                CAL_OFFSET
+                            ),
+                            RESULT_QUALITY_DEGRADED,
+                            '0',
+                            '0',
+                            "00",
+                            MODE_SPARE_QUALIFYING,
+                            "0110",
+                            "0000",
+                            "0001"
+                        );
+                    elsif qualification_index = STANDBY_QUALIFY_SAMPLES then
+                        check_response(
+                            "Q sensitivity post-failure promotion",
+                            std_logic_vector(persistent_sequence_id),
+                            golden_result(
+                                std_logic_vector(to_unsigned(16#9270# + qualification_index, 16)),
+                                CAL_OFFSET
+                            ),
+                            RESULT_QUALITY_DEGRADED,
+                            '1',
+                            '0',
+                            "00",
+                            MODE_TRIPLEX_RECOVERED,
+                            "1110",
+                            "0000",
+                            "0001"
+                        );
+                    else
+                        check_response(
+                            "Q sensitivity post-failure recovered",
+                            std_logic_vector(persistent_sequence_id),
+                            golden_result(
+                                std_logic_vector(to_unsigned(16#9270# + qualification_index, 16)),
+                                CAL_OFFSET
+                            ),
+                            RESULT_QUALITY_NOMINAL,
+                            '0',
+                            '0',
+                            "00",
+                            MODE_TRIPLEX_RECOVERED,
+                            "1110",
+                            "0000",
+                            "0001"
+                        );
+                    end if;
+                    consume_response(response_ready);
+                end loop;
+                persistent_sequence_id := to_unsigned(16#9380#, 16);
+                submit_duplex_and_wait_for_response(
+                    "Q sensitivity first transaction after re-promotion",
+                    x"9280",
+                    std_logic_vector(persistent_sequence_id),
+                    false,
+                    false,
+                    false,
+                    sample_data,
+                    sample_sequence_id,
+                    sample_valid,
+                    fault_enable_b,
+                    fault_type_b,
+                    data_xor_mask_b,
+                    sequence_xor_mask_b,
+                    delay_cycles_b,
+                    fault_enable_d,
+                    fault_type_d,
+                    data_xor_mask_d,
+                    sequence_xor_mask_d,
+                    delay_cycles_d
+                );
+                check_response(
+                    "Q sensitivity first transaction after re-promotion",
+                    std_logic_vector(persistent_sequence_id),
+                    golden_result(x"9280", CAL_OFFSET),
+                    RESULT_QUALITY_NOMINAL,
+                    '0',
+                    '0',
+                    "00",
+                    MODE_TRIPLEX_RECOVERED,
+                    "1110",
+                    "0000",
+                    "0001"
+                );
+                consume_response(response_ready);
+            else
+                report "Q=1 partial-streak reset scenario is structurally N/A"
+                    severity note;
+            end if;
+
+            sensitivity_reset("B3 sensitivity final reset");
+            report "B3 W/M/Q sensitivity-only deterministic path passed"
+                severity note;
+        else
         -- Phase B: one nominal end-to-end transaction.
         wait until falling_edge(clk);
         assert sample_ready = '1'
@@ -7215,6 +8261,7 @@ begin
 
         report "AVFT CORE PHASE 1 AND 3.4.3.2-3.4.3.6-B AND PHASE 4.1 ALL-DIFFERENT, PHASE 4.2.7 SAME-VALUE COMMON-MODE, RECOVERED C/D, INITIAL B/C ISOLATION, AND INITIAL D SHADOW MONITORING TESTS PASSED"
             severity note;
+        end if;
         simulation_done <= '1';
         wait;
     end process stimulus;
