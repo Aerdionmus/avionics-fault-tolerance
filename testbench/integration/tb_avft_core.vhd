@@ -4473,6 +4473,143 @@ begin
             "0000"
         );
         consume_response(response_ready);
+        wait for 1 ns;
+
+        -- Phase 4.2.7: same-value common-mode corruption is exploratory.
+        assert system_mode = MODE_TRIPLEX_NOMINAL and
+               active_replica_mask = "0111" and
+               suspect_replica_mask = "0000" and
+               isolated_replica_mask = "0000" and
+               response_valid = '0' and
+               response_ready = '0' and
+               sample_valid = '0' and
+               sample_ready = '1'
+            report "same-value common-mode test did not begin from clean triplex"
+            severity error;
+        wait until falling_edge(clk);
+        fault_enable_a <= '1';
+        fault_type_a <= "01";
+        data_xor_mask_a <= x"0001";
+        sequence_xor_mask_a <= x"0000";
+        delay_cycles_a <= 0;
+        fault_enable_b <= '1';
+        fault_type_b <= "01";
+        data_xor_mask_b <= x"0001";
+        sequence_xor_mask_b <= x"0000";
+        delay_cycles_b <= 0;
+        fault_enable_c <= '1';
+        fault_type_c <= "01";
+        data_xor_mask_c <= x"0001";
+        sequence_xor_mask_c <= x"0000";
+        delay_cycles_c <= 0;
+        fault_enable_d <= '0';
+        fault_type_d <= "00";
+        data_xor_mask_d <= x"0000";
+        sequence_xor_mask_d <= x"0000";
+        delay_cycles_d <= 0;
+        sample_data <= x"246A";
+        sample_sequence_id <= x"4C03";
+        sample_valid <= '1';
+        wait for 1 ns;
+        assert request_accept = '1' and sample_ready = '1' and
+               fault_enable_a = '1' and fault_type_a = "01" and
+               data_xor_mask_a = x"0001" and
+               fault_enable_b = '1' and fault_type_b = "01" and
+               data_xor_mask_b = x"0001" and
+               fault_enable_c = '1' and fault_type_c = "01" and
+               data_xor_mask_c = x"0001" and
+               fault_enable_d = '0' and fault_type_d = "00"
+            report "same-value common-mode profiles were not set before acceptance"
+            severity error;
+
+        wait until rising_edge(clk);
+        wait for 1 ns;
+        assert captured_sample_data = x"246A" and
+               captured_sequence_id = x"4C03" and
+               sample_ready = '0'
+            report "same-value common-mode request was not accepted"
+            severity error;
+        sample_valid <= '0';
+        assert adapter_a_valid = '1' and adapter_b_valid = '1' and
+               adapter_c_valid = '1' and
+               adapter_a_sequence_id = x"4C03" and
+               adapter_b_sequence_id = x"4C03" and
+               adapter_c_sequence_id = x"4C03" and
+               adapter_a_data = (golden_result(x"246A", CAL_OFFSET) xor x"0001") and
+               adapter_b_data = adapter_a_data and
+               adapter_c_data = adapter_a_data and
+               adapter_a_data /= golden_result(x"246A", CAL_OFFSET) and
+               adapter_d_valid = '1' and
+               adapter_d_sequence_id = x"4C03" and
+               adapter_d_data = golden_result(x"246A", CAL_OFFSET)
+            report "same-value common-mode records were not identical and current"
+            severity error;
+
+        response_seen := false;
+        for response_wait_cycle in 1 to LANE_RESPONSE_TIMEOUT_CYCLES + 2 loop
+            wait until rising_edge(clk);
+            wait for 1 ns;
+            if response_valid = '1' then
+                response_seen := true;
+                exit;
+            end if;
+        end loop;
+        assert response_seen
+            report "timed out waiting for same-value common-mode response"
+            severity error;
+        check_response(
+            "same-value common-mode active corruption",
+            x"4C03",
+            golden_result(x"246A", CAL_OFFSET) xor x"0001",
+            RESULT_QUALITY_NOMINAL,
+            '0',
+            '0',
+            "00",
+            MODE_TRIPLEX_NOMINAL,
+            "0111",
+            "0000",
+            "0000"
+        );
+        consume_response(response_ready);
+
+        fault_enable_a <= '0';
+        fault_type_a <= "00";
+        data_xor_mask_a <= x"0000";
+        sequence_xor_mask_a <= x"0000";
+        delay_cycles_a <= 0;
+        submit_initial_triplex_b_c_profile_and_wait(
+            "clean transaction restoring after common-mode corruption",
+            x"246B",
+            x"4C04",
+            "00",
+            sample_data,
+            sample_sequence_id,
+            sample_valid,
+            fault_enable_b,
+            fault_type_b,
+            data_xor_mask_b,
+            sequence_xor_mask_b,
+            delay_cycles_b,
+            fault_enable_c,
+            fault_type_c,
+            data_xor_mask_c,
+            sequence_xor_mask_c,
+            delay_cycles_c
+        );
+        check_response(
+            "clean transaction restoring after common-mode corruption",
+            x"4C04",
+            golden_result(x"246B", CAL_OFFSET),
+            RESULT_QUALITY_NOMINAL,
+            '0',
+            '0',
+            "00",
+            MODE_TRIPLEX_NOMINAL,
+            "0111",
+            "0000",
+            "0000"
+        );
+        consume_response(response_ready);
 
         submit_initial_profile_and_wait(
             "initial triplex delayed A record",
@@ -7076,7 +7213,7 @@ begin
             report "C-isolated clean response was not consumed in degraded duplex"
             severity error;
 
-        report "AVFT CORE PHASE 1 AND 3.4.3.2-3.4.3.6-B AND PHASE 4.1 ALL-DIFFERENT, RECOVERED C/D, INITIAL B/C ISOLATION, AND INITIAL D SHADOW MONITORING TESTS PASSED"
+        report "AVFT CORE PHASE 1 AND 3.4.3.2-3.4.3.6-B AND PHASE 4.1 ALL-DIFFERENT, PHASE 4.2.7 SAME-VALUE COMMON-MODE, RECOVERED C/D, INITIAL B/C ISOLATION, AND INITIAL D SHADOW MONITORING TESTS PASSED"
             severity note;
         simulation_done <= '1';
         wait;

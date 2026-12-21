@@ -18,7 +18,7 @@ end entity tb_b2_diagnosis_isolation;
 architecture test of tb_b2_diagnosis_isolation is
     constant PROFILE_ID          : string := "B2";
     constant LANE_COUNT          : positive := 3;
-    constant MAX_TRANSACTIONS    : positive := 785;
+    constant MAX_TRANSACTIONS    : positive := 791;
     constant MAX_REPLICA_RECORDS : positive := MAX_TRANSACTIONS * LANE_COUNT;
     constant MAX_EVENTS          : positive := 65536;
     constant DATA_FAULT_TYPE     : std_logic_vector(1 downto 0) := "01";
@@ -2412,10 +2412,10 @@ begin
         variable sample_value : std_logic_vector(15 downto 0);
         variable expected_event_count : natural;
     begin
-        assert 20 + (3 * M) <= MAX_TRANSACTIONS
+        assert 26 + (3 * M) <= MAX_TRANSACTIONS
             report "B2 directed suite transaction capacity is insufficient"
             severity failure;
-        assert (20 + (3 * M)) * LANE_COUNT <= MAX_REPLICA_RECORDS
+        assert (26 + (3 * M)) * LANE_COUNT <= MAX_REPLICA_RECORDS
             report "B2 directed suite replica-record capacity is insufficient"
             severity failure;
 
@@ -2592,12 +2592,164 @@ begin
         reset_b2_system;
         run_isolation_case(2);
 
-        assert transaction_count = 20 + (3 * M) and
+        reset_b2_system;
+
+        profile_set := NORMAL_PROFILES;
+        profile_set(0) := suppression_profile;
+        submit_transaction(
+            x"6901", profile_set, '1',
+            golden_result(x"6901", CAL_OFFSET),
+            RESULT_QUALITY_NOMINAL, '1', '1', "00"
+        );
+        assert replica_records(replica_slot(transaction_count, 0)).adapted_valid =
+                   '0' and
+               replica_records(replica_slot(transaction_count, 1)).adapted_valid =
+                   '1' and
+               replica_records(replica_slot(transaction_count, 2)).adapted_valid =
+                   '1' and
+               replica_records(replica_slot(transaction_count, 1)).
+                   adapted_sequence_id =
+                   transactions(transaction_count).request_sequence_id and
+               replica_records(replica_slot(transaction_count, 2)).
+                   adapted_sequence_id =
+                   transactions(transaction_count).request_sequence_id and
+               replica_records(replica_slot(transaction_count, 1)).adapted_data =
+                   transactions(transaction_count).golden_result_value and
+               replica_records(replica_slot(transaction_count, 2)).adapted_data =
+                   transactions(transaction_count).golden_result_value
+            report "B2 initial-triplex omission did not leave a matching current B/C pair"
+            severity failure;
+        assert transactions(transaction_count).post_close_mode =
+                   MODE_TRIPLEX_SUSPECT and
+               transactions(transaction_count).post_close_active_mask =
+                   INITIAL_ACTIVE_MASK and
+               transactions(transaction_count).post_close_isolated_mask =
+                   "0000"
+            report "B2 initial-triplex omission did not diagnose A without isolation"
+            severity failure;
+        submit_transaction(
+            x"6902", NORMAL_PROFILES, '1',
+            golden_result(x"6902", CAL_OFFSET),
+            RESULT_QUALITY_NOMINAL, '0', '0', "00"
+        );
+        assert transactions(transaction_count).post_close_mode =
+                   MODE_TRIPLEX_NOMINAL and
+               transactions(transaction_count).post_close_suspect_mask =
+                   "0000"
+            report "B2 omission recovery did not restore nominal triplex"
+            severity failure;
+
+        profile_set := NORMAL_PROFILES;
+        profile_set(2) := stale_profile(x"0001");
+        submit_transaction(
+            x"6903", profile_set, '1',
+            golden_result(x"6903", CAL_OFFSET),
+            RESULT_QUALITY_NOMINAL, '1', '1', "10"
+        );
+        assert replica_records(replica_slot(transaction_count, 0)).adapted_valid =
+                   '1' and
+               replica_records(replica_slot(transaction_count, 1)).adapted_valid =
+                   '1' and
+               replica_records(replica_slot(transaction_count, 2)).adapted_valid =
+                   '1' and
+               replica_records(replica_slot(transaction_count, 0)).
+                   adapted_sequence_id =
+                   transactions(transaction_count).request_sequence_id and
+               replica_records(replica_slot(transaction_count, 1)).
+                   adapted_sequence_id =
+                   transactions(transaction_count).request_sequence_id and
+               replica_records(replica_slot(transaction_count, 2)).
+                   adapted_sequence_id /=
+                   transactions(transaction_count).request_sequence_id and
+               replica_records(replica_slot(transaction_count, 0)).adapted_data =
+                   transactions(transaction_count).golden_result_value and
+               replica_records(replica_slot(transaction_count, 1)).adapted_data =
+                   transactions(transaction_count).golden_result_value and
+               replica_records(replica_slot(transaction_count, 2)).adapted_data =
+                   transactions(transaction_count).golden_result_value
+            report "B2 stale-sequence case did not retain two matching current records"
+            severity failure;
+        assert transactions(transaction_count).post_close_mode =
+                   MODE_TRIPLEX_SUSPECT and
+               transactions(transaction_count).post_close_active_mask =
+                   INITIAL_ACTIVE_MASK and
+               transactions(transaction_count).post_close_isolated_mask =
+                   "0000"
+            report "B2 initial-triplex stale sequence did not diagnose C without isolation"
+            severity failure;
+        submit_transaction(
+            x"6904", NORMAL_PROFILES, '1',
+            golden_result(x"6904", CAL_OFFSET),
+            RESULT_QUALITY_NOMINAL, '0', '0', "00"
+        );
+        assert transactions(transaction_count).post_close_mode =
+                   MODE_TRIPLEX_NOMINAL and
+               transactions(transaction_count).post_close_suspect_mask =
+                   "0000"
+            report "B2 stale-sequence recovery did not restore nominal triplex"
+            severity failure;
+
+        profile_set := NORMAL_PROFILES;
+        profile_set(0) := data_profile(x"0001");
+        profile_set(1) := data_profile(x"0002");
+        profile_set(2) := data_profile(x"0004");
+        submit_transaction(
+            x"6905", profile_set, '0', (others => '0'),
+            RESULT_QUALITY_INVALID, '1', '0', "00"
+        );
+        assert replica_records(replica_slot(transaction_count, 0)).adapted_valid =
+                   '1' and
+               replica_records(replica_slot(transaction_count, 1)).adapted_valid =
+                   '1' and
+               replica_records(replica_slot(transaction_count, 2)).adapted_valid =
+                   '1' and
+               replica_records(replica_slot(transaction_count, 0)).
+                   adapted_sequence_id =
+                   transactions(transaction_count).request_sequence_id and
+               replica_records(replica_slot(transaction_count, 1)).
+                   adapted_sequence_id =
+                   transactions(transaction_count).request_sequence_id and
+               replica_records(replica_slot(transaction_count, 2)).
+                   adapted_sequence_id =
+                   transactions(transaction_count).request_sequence_id and
+               replica_records(replica_slot(transaction_count, 0)).adapted_data /=
+                   replica_records(replica_slot(transaction_count, 1)).adapted_data and
+               replica_records(replica_slot(transaction_count, 0)).adapted_data /=
+                   replica_records(replica_slot(transaction_count, 2)).adapted_data and
+               replica_records(replica_slot(transaction_count, 1)).adapted_data /=
+                   replica_records(replica_slot(transaction_count, 2)).adapted_data
+            report "B2 all-different records were not valid/current and pairwise distinct"
+            severity failure;
+        assert transactions(transaction_count).post_close_mode =
+                   MODE_TRIPLEX_NOMINAL and
+               transactions(transaction_count).post_close_active_mask =
+                   INITIAL_ACTIVE_MASK and
+               transactions(transaction_count).post_close_suspect_mask =
+                   "0000" and
+               transactions(transaction_count).post_close_isolated_mask =
+                   "0000"
+            report "B2 all-different records changed triplex state or isolated a lane"
+            severity failure;
+        submit_transaction(
+            x"6906", NORMAL_PROFILES, '1',
+            golden_result(x"6906", CAL_OFFSET),
+            RESULT_QUALITY_NOMINAL, '0', '0', "00"
+        );
+        assert transactions(transaction_count).post_close_mode =
+                   MODE_TRIPLEX_NOMINAL and
+               transactions(transaction_count).post_close_active_mask =
+                   INITIAL_ACTIVE_MASK and
+               transactions(transaction_count).post_close_isolated_mask =
+                   "0000"
+            report "B2 all-different cleanup did not preserve nominal triplex"
+            severity failure;
+
+        assert transaction_count = 26 + (3 * M) and
                replica_record_count = transaction_count * LANE_COUNT
             report "B2 directed suite ended with unexpected record counts"
             severity failure;
         assert activation_count = restoration_count + 1 and
-               activation_count = episode_count and episode_count = 11
+               activation_count = episode_count and episode_count = 16
             report "B2 fault episodes were not restored or terminated exactly once"
             severity failure;
         assert isolation_event_count = 3
@@ -2715,7 +2867,7 @@ begin
         if OUTPUT_DIRECTORY'length > 0 then
             write_csv_outputs;
         end if;
-        report "B2 DIAGNOSIS AND ISOLATION TESTS PASSED"
+        report "B2 DIAGNOSIS, ISOLATION, INITIAL-TRIPLEX OMISSION, STALE-SEQUENCE, AND ALL-DIFFERENT TESTS PASSED"
             severity note;
         simulation_done <= '1';
         wait;
