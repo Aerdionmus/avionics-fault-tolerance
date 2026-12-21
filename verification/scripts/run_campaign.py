@@ -31,15 +31,29 @@ def main(argv: list[str] | None = None) -> int:
         help="optional path-safe run ID; must not already exist",
     )
     parser.add_argument(
+        "--results-root",
+        type=Path,
+        help=(
+            "campaign output directory (default: "
+            "verification/results/phase42)"
+        ),
+    )
+    parser.add_argument(
         "--matrix-entry",
         help="run one named entry from a sensitivity matrix YAML file",
     )
     arguments = parser.parse_args(argv)
 
+    repository_root = _repository_root()
+    results_root = arguments.results_root
+    if results_root is not None and not results_root.is_absolute():
+        results_root = repository_root / results_root
+
     try:
         result = run_campaign(
             arguments.config,
-            repository_root=_repository_root(),
+            repository_root=repository_root,
+            results_root=results_root,
             run_id=arguments.run_id,
             matrix_entry=arguments.matrix_entry,
             ghdl_executable=arguments.ghdl_executable,

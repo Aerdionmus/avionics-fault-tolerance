@@ -1,18 +1,24 @@
 from __future__ import annotations
 
+from contextlib import redirect_stdout
 import hashlib
+import io
 import json
 from pathlib import Path
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 from typing import Any
 
 from verification.scripts.ghdl_runner import (
     CampaignRunError,
     EXPECTED_CSV_FILES,
+    SOURCE_CLOSURES,
     run_campaign,
 )
+from verification.scripts.run_campaign import main as run_campaign_cli
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
@@ -167,6 +173,10 @@ class GhdlRunnerTests(unittest.TestCase):
         self.assertEqual(metadata["profile_id"], "B2")
         self.assertEqual(metadata["top_entity"], "tb_b2_diagnosis_isolation")
         self.assertEqual(
+            metadata["vhdl_generics"]["OUTPUT_DIRECTORY"],
+            str(result.run_directory.resolve()),
+        )
+        self.assertEqual(
             metadata["campaign_config_sha256"],
             hashlib.sha256(B2_CONFIG).hexdigest(),
         )
@@ -230,7 +240,7 @@ class GhdlRunnerTests(unittest.TestCase):
             ("B1-W1", "phase43-b1-w1", "tb_b1_static_tmr", "-gW=1"),
             (
                 "B2-W2-M1",
-                "phase43-b2-w2-m1",
+                "phase43-b2-w2-m1-r2",
                 "tb_b2_diagnosis_isolation",
                 "-gM=1",
             ),
@@ -337,6 +347,87 @@ class GhdlRunnerTests(unittest.TestCase):
         with self.assertRaisesRegex(CampaignRunError, "run_id"):
             self.run_with_fake(FakeProcessRunner(), "../unsafe")
         self.assertFalse((self.results_root / ".." / "unsafe").exists())
+
+
+class RunCampaignCliTests(unittest.TestCase):
+    def invoke_cli(self, arguments: list[str]):
+        result = SimpleNamespace(
+            run_id="cli-test",
+            status="SUCCEEDED",
+            run_directory=Path("/tmp/cli-test"),
+            exit_code=0,
+        )
+        with patch(
+            "verification.scripts.run_campaign.run_campaign",
+            return_value=result,
+        ) as mocked_run_campaign:
+            with redirect_stdout(io.StringIO()):
+                exit_code = run_campaign_cli(arguments)
+        return exit_code, mocked_run_campaign
+
+    def test_omitted_results_root_preserves_runner_default(self) -> None:
+        exit_code, mocked = self.invoke_cli(
+            ["--config", "configs/phase42-example.yaml"]
+        )
+
+        self.assertEqual(exit_code, 0)
+        self.assertIsNone(mocked.call_args.kwargs["results_root"])
+
+    def test_relative_results_root_is_resolved_from_repository_root(self) -> None:
+        exit_code, mocked = self.invoke_cli(
+            [
+                "--config",
+                "configs/phase43-sensitivity-matrix.yaml",
+                "--matrix-entry",
+                "B2-W2-M3",
+                "--results-root",
+                "verification/results/phase43",
+            ]
+        )
+
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(
+            mocked.call_args.kwargs["results_root"],
+            REPOSITORY_ROOT / "verification/results/phase43",
+        )
+
+    def test_absolute_results_root_is_forwarded_unchanged(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            absolute_path = Path(temporary_directory)
+            exit_code, mocked = self.invoke_cli(
+                [
+                    "--config",
+                    "configs/phase42-example.yaml",
+                    "--results-root",
+                    str(absolute_path),
+                ]
+            )
+
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(mocked.call_args.kwargs["results_root"], absolute_path)
+
+    def test_runner_uses_existing_default_results_root(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            repository_root = Path(temporary_directory) / "repository"
+            for source in SOURCE_CLOSURES["B2"]:
+                source_path = repository_root / source
+                source_path.parent.mkdir(parents=True, exist_ok=True)
+                source_path.write_text("", encoding="utf-8")
+            config_path = Path(temporary_directory) / "campaign.yaml"
+            config_path.write_bytes(B2_CONFIG)
+
+            result = run_campaign(
+                config_path,
+                repository_root=repository_root,
+                run_id="default-output-root",
+                process_runner=FakeProcessRunner(),
+            )
+
+        self.assertEqual(result.status, "SUCCEEDED")
+        self.assertEqual(
+            result.run_directory,
+            repository_root / "verification/results/phase42/default-output-root",
+        )
 
 
 if __name__ == "__main__":

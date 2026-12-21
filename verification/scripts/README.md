@@ -20,6 +20,17 @@ python3 -m verification.scripts.run_campaign --config configs/phase42-example.ya
 python3 -m verification.scripts.run_campaign --config configs/phase42-example-b3.yaml
 ```
 
+The output root defaults to `verification/results/phase42/`, preserving the
+Phase 4.2 behavior. Override it with `--results-root PATH`; relative paths are
+resolved from the repository root:
+
+```sh
+python3 -m verification.scripts.run_campaign \
+  --config configs/phase43-sensitivity-matrix.yaml \
+  --matrix-entry B2-W2-M3 \
+  --results-root verification/results/phase43
+```
+
 Baseline configurations use these top-level fields:
 
 ```yaml
@@ -67,10 +78,10 @@ python3 -m verification.scripts.run_campaign --config <b2-campaign.yaml>
 python3 -m verification.scripts.run_campaign --config <b3-campaign.yaml>
 ```
 
-The runner creates a new directory at
-`verification/results/phase42/<run_id>/`, copies the exact YAML input to
-`campaign.yaml`, writes `run_metadata.json` and `ghdl.log`, and gives GHDL an
-isolated `ghdl_work/` directory. It never reuses or overwrites an existing run
+The runner creates a new directory at `<results_root>/<run_id>/` (default
+`verification/results/phase42/`), copies the exact YAML input to `campaign.yaml`,
+writes `run_metadata.json` and `ghdl.log`, and gives GHDL an isolated
+`ghdl_work/` directory. It never reuses or overwrites an existing run
 directory. A successful simulator exit is followed by presence and data-row
 count checks for `transactions.csv`, `replica_records.csv`, and `events.csv`. The separate
 evidence validator performs schema and integrity checks. Metric aggregation
