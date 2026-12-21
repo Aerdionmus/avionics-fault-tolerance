@@ -310,6 +310,599 @@
         "response_completion": {"status": "ELIGIBLE", "eligible_transactions": "ALL_ACCEPTED"},
         "model_service_availability": {"status": "ELIGIBLE", "eligible_transactions": "ALL_ACCEPTED"}
       }
+    },
+    "b3-clean-20261221-095426": {
+      "profile_id": "B3",
+      "scenario_id": "B3_DIRECTED_INTEGRATION_SUITE",
+      "transaction_count": 59,
+      "source_basis": "Clean-worktree deterministic reproduction of b3-reset-associated-20261221-010832; CSV records are identical after excluding run_id; testbench/integration/tb_avft_core.vhd; MET-AVFT-001 Sections 2.1, 3, 5, and 6.",
+      "metrics": {
+        "scenario_detection_rate": {
+          "status": "ELIGIBLE",
+          "eligible_events": [
+            {
+              "activation_transaction": 4,
+              "target_replica": "A",
+              "fault_type": "DELAYED_VALIDITY"
+            },
+            {
+              "activation_transaction": 6,
+              "target_replica": "A",
+              "fault_type": "STALE_SEQUENCE"
+            },
+            {
+              "activation_transaction": 8,
+              "target_replica": "A",
+              "fault_type": "VALID_SUPPRESSION"
+            },
+            {
+              "activation_transaction": 12,
+              "target_replica": "A",
+              "fault_type": "DATA_CORRUPTION"
+            },
+            {
+              "activation_transaction": 19,
+              "target_replica": "A",
+              "fault_type": "DATA_CORRUPTION"
+            },
+            {
+              "activation_transaction": 38,
+              "target_replica": "B",
+              "fault_type": "DATA_CORRUPTION"
+            },
+            {
+              "activation_transaction": 41,
+              "target_replica": "C",
+              "fault_type": "DATA_CORRUPTION"
+            },
+            {
+              "activation_transaction": 42,
+              "target_replica": "D",
+              "fault_type": "DATA_CORRUPTION"
+            },
+            {
+              "activation_transaction": 44,
+              "target_replica": "B",
+              "fault_type": "VALID_SUPPRESSION"
+            },
+            {
+              "activation_transaction": 46,
+              "target_replica": "B",
+              "fault_type": "STALE_SEQUENCE"
+            },
+            {
+              "activation_transaction": 54,
+              "target_replica": "B",
+              "fault_type": "DATA_CORRUPTION"
+            },
+            {
+              "activation_transaction": 57,
+              "target_replica": "C",
+              "fault_type": "DATA_CORRUPTION"
+            }
+          ],
+          "ineligible_events": [
+            {
+              "activation_transaction": 2,
+              "target_replica": "A",
+              "fault_type": "DATA_CORRUPTION",
+              "reason": "Three simultaneous active faults; no unique outlier."
+            },
+            {
+              "activation_transaction": 2,
+              "target_replica": "B",
+              "fault_type": "DATA_CORRUPTION",
+              "reason": "Three simultaneous active faults; no unique outlier."
+            },
+            {
+              "activation_transaction": 2,
+              "target_replica": "C",
+              "fault_type": "DATA_CORRUPTION",
+              "reason": "Three simultaneous active faults; no unique outlier."
+            },
+            {
+              "activation_transaction": 10,
+              "target_replica": "B",
+              "fault_type": "VALID_SUPPRESSION",
+              "reason": "Two simultaneous active suppressions; no matching pair."
+            },
+            {
+              "activation_transaction": 10,
+              "target_replica": "C",
+              "fault_type": "VALID_SUPPRESSION",
+              "reason": "Two simultaneous active suppressions; no matching pair."
+            },
+            {
+              "activation_transaction": 14,
+              "target_replica": "D",
+              "fault_type": "DATA_CORRUPTION",
+              "reason": "D is a standby shadow in initial triplex, not an active-outlier event."
+            },
+            {
+              "activation_transaction": 21,
+              "target_replica": "D",
+              "fault_type": "VALID_SUPPRESSION",
+              "reason": "D is a standby under qualification, not an active outlier."
+            },
+            {
+              "activation_transaction": 22,
+              "target_replica": "B",
+              "fault_type": "DATA_CORRUPTION",
+              "reason": "Only one unaffected active replica remains and D is not yet active."
+            },
+            {
+              "activation_transaction": 28,
+              "target_replica": "B",
+              "fault_type": "VALID_SUPPRESSION",
+              "reason": "Post-isolation duplex has no two unaffected active replicas."
+            },
+            {
+              "activation_transaction": 29,
+              "target_replica": "D",
+              "fault_type": "VALID_SUPPRESSION",
+              "reason": "D is a standby under qualification, not an active outlier."
+            },
+            {
+              "activation_transaction": 30,
+              "target_replica": "B",
+              "fault_type": "STALE_SEQUENCE",
+              "reason": "Post-isolation duplex has no two unaffected active replicas."
+            },
+            {
+              "activation_transaction": 33,
+              "target_replica": "B",
+              "fault_type": "DATA_CORRUPTION",
+              "reason": "Post-isolation duplex has no two unaffected active replicas."
+            },
+            {
+              "activation_transaction": 48,
+              "target_replica": "B",
+              "fault_type": "VALID_SUPPRESSION",
+              "reason": "Two simultaneous active suppressions; no matching pair."
+            },
+            {
+              "activation_transaction": 48,
+              "target_replica": "C",
+              "fault_type": "VALID_SUPPRESSION",
+              "reason": "Two simultaneous active suppressions; no matching pair."
+            }
+          ]
+        },
+        "output_masking_success": {
+          "status": "ELIGIBLE",
+          "eligible_transactions": [
+            4,
+            6,
+            8,
+            12,
+            14,
+            19,
+            20,
+            21,
+            23,
+            24,
+            25,
+            26,
+            27,
+            29,
+            38,
+            39,
+            40,
+            41,
+            42,
+            44,
+            46,
+            54,
+            55,
+            57,
+            58
+          ],
+          "ineligible_transactions": [
+            {
+              "transaction_index": 2,
+              "reason": "Three simultaneous active faults are outside the single-fault masking claim."
+            },
+            {
+              "transaction_index": 10,
+              "reason": "Two simultaneous active suppressions are outside the single-fault masking claim."
+            },
+            {
+              "transaction_index": 22,
+              "reason": "A faulty active replica and suppressed standby leave no matching pair."
+            },
+            {
+              "transaction_index": 28,
+              "reason": "Post-isolation duplex does not promise masking a fault on one of its two active replicas."
+            },
+            {
+              "transaction_index": 30,
+              "reason": "Post-isolation duplex does not promise masking a fault on one of its two active replicas."
+            },
+            {
+              "transaction_index": 33,
+              "reason": "Post-isolation duplex does not promise masking a fault on one of its two active replicas."
+            },
+            {
+              "transaction_index": 48,
+              "reason": "Two simultaneous active suppressions are outside the single-fault masking claim."
+            }
+          ]
+        },
+        "false_isolation_count": {
+          "status": "ELIGIBLE",
+          "eligible_transactions": [
+            1,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            11,
+            12,
+            13,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            28,
+            30,
+            31,
+            32,
+            33,
+            34,
+            35,
+            36,
+            37,
+            38,
+            39,
+            40,
+            41,
+            42,
+            43,
+            44,
+            45,
+            46,
+            47,
+            49,
+            51,
+            52,
+            53,
+            54,
+            55,
+            56,
+            57,
+            58,
+            59
+          ],
+          "ineligible_transactions": [
+            {
+              "transaction_index": 2,
+              "reason": "Three simultaneous active faults are outside the single-fault isolation count."
+            },
+            {
+              "transaction_index": 10,
+              "reason": "Two simultaneous active suppressions are outside the single-fault isolation count."
+            },
+            {
+              "transaction_index": 14,
+              "reason": "D-only standby-shadow fault; D is not an active replica and is outside the false-isolation population."
+            },
+            {
+              "transaction_index": 21,
+              "reason": "D-only standby-qualification fault; D is not an active replica and is outside the false-isolation population."
+            },
+            {
+              "transaction_index": 22,
+              "reason": "Simultaneous B corruption and D suppression are a multi-fault case outside the single-fault isolation count."
+            },
+            {
+              "transaction_index": 23,
+              "reason": "D-only standby-qualification fault; D is not an active replica and is outside the false-isolation population."
+            },
+            {
+              "transaction_index": 24,
+              "reason": "D-only standby-qualification fault; D is not an active replica and is outside the false-isolation population."
+            },
+            {
+              "transaction_index": 25,
+              "reason": "D-only standby-qualification fault; D is not an active replica and is outside the false-isolation population."
+            },
+            {
+              "transaction_index": 26,
+              "reason": "D-only standby-qualification fault; D is not an active replica and is outside the false-isolation population."
+            },
+            {
+              "transaction_index": 27,
+              "reason": "D-only standby-qualification fault; D is not an active replica and is outside the false-isolation population."
+            },
+            {
+              "transaction_index": 29,
+              "reason": "D-only standby-qualification fault; D is not an active replica and is outside the false-isolation population."
+            },
+            {
+              "transaction_index": 48,
+              "reason": "Two simultaneous active suppressions are outside the single-fault isolation count."
+            },
+            {
+              "transaction_index": 50,
+              "reason": "Reset aborted this request before a transaction-close state snapshot."
+            }
+          ],
+          "target_by_transaction": {
+            "default": [],
+            "overrides": {
+              "4": [
+                "A"
+              ],
+              "6": [
+                "A"
+              ],
+              "8": [
+                "A"
+              ],
+              "12": [
+                "A"
+              ],
+              "19": [
+                "A"
+              ],
+              "20": [
+                "A"
+              ],
+              "28": [
+                "B"
+              ],
+              "30": [
+                "B"
+              ],
+              "33": [
+                "B"
+              ],
+              "38": [
+                "B"
+              ],
+              "39": [
+                "B"
+              ],
+              "40": [
+                "B"
+              ],
+              "41": [
+                "C"
+              ],
+              "42": [
+                "D"
+              ],
+              "44": [
+                "B"
+              ],
+              "46": [
+                "B"
+              ],
+              "54": [
+                "B"
+              ],
+              "55": [
+                "B"
+              ],
+              "57": [
+                "C"
+              ],
+              "58": [
+                "C"
+              ]
+            }
+          }
+        },
+        "detection_latency": {
+          "status": "ELIGIBLE",
+          "eligible_events": [
+            {
+              "activation_transaction": 4,
+              "target_replica": "A",
+              "fault_type": "DELAYED_VALIDITY"
+            },
+            {
+              "activation_transaction": 6,
+              "target_replica": "A",
+              "fault_type": "STALE_SEQUENCE"
+            },
+            {
+              "activation_transaction": 8,
+              "target_replica": "A",
+              "fault_type": "VALID_SUPPRESSION"
+            },
+            {
+              "activation_transaction": 12,
+              "target_replica": "A",
+              "fault_type": "DATA_CORRUPTION"
+            },
+            {
+              "activation_transaction": 19,
+              "target_replica": "A",
+              "fault_type": "DATA_CORRUPTION"
+            },
+            {
+              "activation_transaction": 38,
+              "target_replica": "B",
+              "fault_type": "DATA_CORRUPTION"
+            },
+            {
+              "activation_transaction": 41,
+              "target_replica": "C",
+              "fault_type": "DATA_CORRUPTION"
+            },
+            {
+              "activation_transaction": 42,
+              "target_replica": "D",
+              "fault_type": "DATA_CORRUPTION"
+            },
+            {
+              "activation_transaction": 44,
+              "target_replica": "B",
+              "fault_type": "VALID_SUPPRESSION"
+            },
+            {
+              "activation_transaction": 46,
+              "target_replica": "B",
+              "fault_type": "STALE_SEQUENCE"
+            },
+            {
+              "activation_transaction": 54,
+              "target_replica": "B",
+              "fault_type": "DATA_CORRUPTION"
+            },
+            {
+              "activation_transaction": 57,
+              "target_replica": "C",
+              "fault_type": "DATA_CORRUPTION"
+            }
+          ],
+          "ineligible_events": [
+            {
+              "activation_transaction": 2,
+              "target_replica": "A",
+              "fault_type": "DATA_CORRUPTION",
+              "reason": "Three simultaneous active faults; no unique outlier."
+            },
+            {
+              "activation_transaction": 2,
+              "target_replica": "B",
+              "fault_type": "DATA_CORRUPTION",
+              "reason": "Three simultaneous active faults; no unique outlier."
+            },
+            {
+              "activation_transaction": 2,
+              "target_replica": "C",
+              "fault_type": "DATA_CORRUPTION",
+              "reason": "Three simultaneous active faults; no unique outlier."
+            },
+            {
+              "activation_transaction": 10,
+              "target_replica": "B",
+              "fault_type": "VALID_SUPPRESSION",
+              "reason": "Two simultaneous active suppressions; no matching pair."
+            },
+            {
+              "activation_transaction": 10,
+              "target_replica": "C",
+              "fault_type": "VALID_SUPPRESSION",
+              "reason": "Two simultaneous active suppressions; no matching pair."
+            },
+            {
+              "activation_transaction": 14,
+              "target_replica": "D",
+              "fault_type": "DATA_CORRUPTION",
+              "reason": "D is a standby shadow in initial triplex, not an active-outlier event."
+            },
+            {
+              "activation_transaction": 21,
+              "target_replica": "D",
+              "fault_type": "VALID_SUPPRESSION",
+              "reason": "D is a standby under qualification, not an active outlier."
+            },
+            {
+              "activation_transaction": 22,
+              "target_replica": "B",
+              "fault_type": "DATA_CORRUPTION",
+              "reason": "Only one unaffected active replica remains and D is not yet active."
+            },
+            {
+              "activation_transaction": 28,
+              "target_replica": "B",
+              "fault_type": "VALID_SUPPRESSION",
+              "reason": "Post-isolation duplex has no two unaffected active replicas."
+            },
+            {
+              "activation_transaction": 29,
+              "target_replica": "D",
+              "fault_type": "VALID_SUPPRESSION",
+              "reason": "D is a standby under qualification, not an active outlier."
+            },
+            {
+              "activation_transaction": 30,
+              "target_replica": "B",
+              "fault_type": "STALE_SEQUENCE",
+              "reason": "Post-isolation duplex has no two unaffected active replicas."
+            },
+            {
+              "activation_transaction": 33,
+              "target_replica": "B",
+              "fault_type": "DATA_CORRUPTION",
+              "reason": "Post-isolation duplex has no two unaffected active replicas."
+            },
+            {
+              "activation_transaction": 48,
+              "target_replica": "B",
+              "fault_type": "VALID_SUPPRESSION",
+              "reason": "Two simultaneous active suppressions; no matching pair."
+            },
+            {
+              "activation_transaction": 48,
+              "target_replica": "C",
+              "fault_type": "VALID_SUPPRESSION",
+              "reason": "Two simultaneous active suppressions; no matching pair."
+            }
+          ]
+        },
+        "isolation_latency": {
+          "status": "ELIGIBLE",
+          "eligible_events": [
+            {
+              "activation_transaction": 19,
+              "target_replica": "A",
+              "fault_type": "DATA_CORRUPTION"
+            },
+            {
+              "activation_transaction": 54,
+              "target_replica": "B",
+              "fault_type": "DATA_CORRUPTION"
+            },
+            {
+              "activation_transaction": 57,
+              "target_replica": "C",
+              "fault_type": "DATA_CORRUPTION"
+            }
+          ],
+          "ineligible_events": []
+        },
+        "standby_promotion_latency": {
+          "status": "ELIGIBLE",
+          "opportunities": [
+            {
+              "isolation_transaction": 20,
+              "target_replica": "A"
+            },
+            {
+              "isolation_transaction": 55,
+              "target_replica": "B"
+            },
+            {
+              "isolation_transaction": 58,
+              "target_replica": "C"
+            }
+          ]
+        },
+        "degraded_mode_duration": {
+          "status": "ELIGIBLE"
+        },
+        "unsafe_valid_output_count": {
+          "status": "ELIGIBLE",
+          "eligible_transactions": "ALL_ACCEPTED"
+        },
+        "response_completion": {
+          "status": "ELIGIBLE",
+          "eligible_transactions": "ALL_ACCEPTED"
+        },
+        "model_service_availability": {
+          "status": "ELIGIBLE",
+          "eligible_transactions": "ALL_ACCEPTED"
+        }
+      }
     }
   }
 }
