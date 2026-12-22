@@ -1,0 +1,19 @@
+{
+  "findings": [],
+  "input_sha256": {
+    "events.csv": "63f3e5aabc4de4ee7615d67c543ad4b767975796d2025be576aa6f34b36fb9d4",
+    "replica_records.csv": "54764c9a1251ba67cc24bb0ea52ea3ed2f0f21f03127168f9fd6334d4d4b5264",
+    "transactions.csv": "a3ee036b1e55e559120aae8f0a9805bfd0dad7755492ab65b80423f007c54413"
+  },
+  "profile_id": "B3",
+  "report_schema_version": "1.0",
+  "row_counts": {
+    "events.csv": 593,
+    "replica_records.csv": 248,
+    "transactions.csv": 62
+  },
+  "run_directory": "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/verification/results/phase43/phase43-b3-w2-m2-q3",
+  "run_id": "phase43-b3-w2-m2-q3",
+  "scenario_id": "B3_SENSITIVITY",
+  "valid": true
+}

@@ -1,0 +1,125 @@
+{
+  "CAL_OFFSET": 16,
+  "M": 2,
+  "Q": 3,
+  "W": 1,
+  "assertion_failure_count": 0,
+  "campaign_config": {
+    "cal_offset": 16,
+    "parameters": {
+      "lane_response_timeout_cycles": 1,
+      "mismatch_persistence": 2,
+      "standby_qualify_samples": 3
+    },
+    "profile_id": "B3",
+    "scenario_id": "B3_SENSITIVITY",
+    "schema_version": 1,
+    "sensitivity_only": true
+  },
+  "campaign_config_sha256": "bf9a234da039b24197a5192a6667ef6fc0d5d74d1017e64f3822a135a011e36e",
+  "campaign_config_source": "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/configs/phase43-sensitivity-matrix.yaml",
+  "campaign_matrix_entry": "B3-W1-M2-Q3",
+  "compile_command": [
+    "ghdl",
+    "-a",
+    "--std=02",
+    "--workdir=/home/s-p-shaktivell-sunder/Documents/fault_tolerance/verification/results/phase43/phase43-b3-w1-m2-q3/ghdl_work",
+    "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/rtl/common/avft_types_pkg.vhd",
+    "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/rtl/channels/processing_replica.vhd",
+    "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/rtl/top/transaction_controller.vhd",
+    "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/rtl/voting/active_set_voter.vhd",
+    "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/rtl/monitoring/mismatch_monitor.vhd",
+    "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/rtl/management/management_unit.vhd",
+    "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/rtl/recovery/standby_qualifier.vhd",
+    "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/rtl/top/response_supervisor.vhd",
+    "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/rtl/top/avft_core.vhd",
+    "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/testbench/integration/tb_record_fault_adapter.vhd",
+    "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/testbench/integration/tb_avft_core.vhd"
+  ],
+  "elaboration_command": [
+    "ghdl",
+    "-e",
+    "--std=02",
+    "--workdir=/home/s-p-shaktivell-sunder/Documents/fault_tolerance/verification/results/phase43/phase43-b3-w1-m2-q3/ghdl_work",
+    "tb_avft_core"
+  ],
+  "end_timestamp": "2026-12-21T14:38:47Z",
+  "failure_reason": null,
+  "fatal_warning_count": null,
+  "git_commit": "e0cf091bfc795f5d581b2e5b64737fe44185fc5e",
+  "git_worktree_clean": true,
+  "missing_csv_files": [],
+  "output_row_counts": {
+    "events.csv": 597,
+    "replica_records.csv": 248,
+    "transactions.csv": 62
+  },
+  "profile_id": "B3",
+  "python_version": "3.12.3 (main, Aug 31 2026, 10:18:26) [GCC 13.3.0]",
+  "random_seed": null,
+  "run_command": [
+    "ghdl",
+    "-r",
+    "--std=02",
+    "--workdir=/home/s-p-shaktivell-sunder/Documents/fault_tolerance/verification/results/phase43/phase43-b3-w1-m2-q3/ghdl_work",
+    "tb_avft_core",
+    "--assert-level=error",
+    "-gCAL_OFFSET=16",
+    "-gLANE_RESPONSE_TIMEOUT_CYCLES=1",
+    "-gMISMATCH_PERSISTENCE=2",
+    "-gSTANDBY_QUALIFY_SAMPLES=3",
+    "-gOUTPUT_DIRECTORY=/home/s-p-shaktivell-sunder/Documents/fault_tolerance/verification/results/phase43/phase43-b3-w1-m2-q3",
+    "-gRUN_ID=phase43-b3-w1-m2-q3",
+    "-gPROFILE_ID=B3",
+    "-gSCENARIO_ID=B3_SENSITIVITY",
+    "-gSENSITIVITY_ONLY=true"
+  ],
+  "run_exit_status": 0,
+  "run_id": "phase43-b3-w1-m2-q3",
+  "scenario_id": "B3_SENSITIVITY",
+  "schema_version": "1.0",
+  "sensitivity_only": true,
+  "simulator_executable": "ghdl",
+  "simulator_name": "GHDL",
+  "simulator_version": "GHDL 4.1.0 (Ubuntu 4.1.0+dfsg-0ubuntu2.1) [Dunoon edition]\n Compiled with GNAT Version: 13.3.0\n static elaboration, mcode JIT code generator\nWritten by Tristan Gingold.\n\nCopyright (C) 2003 - 2024 Tristan Gingold.\nGHDL is free software, covered by the GNU General Public License.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
+  "stages": {
+    "compile": {
+      "returncode": 0,
+      "status": "SUCCEEDED"
+    },
+    "csv_presence": {
+      "status": "SUCCEEDED"
+    },
+    "csv_row_counts": {
+      "returncode": 0,
+      "status": "SUCCEEDED"
+    },
+    "elaboration": {
+      "returncode": 0,
+      "status": "SUCCEEDED"
+    },
+    "ghdl_version": {
+      "returncode": 0,
+      "status": "SUCCEEDED"
+    },
+    "run": {
+      "returncode": 0,
+      "status": "SUCCEEDED"
+    }
+  },
+  "start_timestamp": "2026-12-21T14:38:46Z",
+  "status": "SUCCEEDED",
+  "top_entity": "tb_avft_core",
+  "vhdl_generics": {
+    "CAL_OFFSET": "16",
+    "LANE_RESPONSE_TIMEOUT_CYCLES": "1",
+    "MISMATCH_PERSISTENCE": "2",
+    "OUTPUT_DIRECTORY": "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/verification/results/phase43/phase43-b3-w1-m2-q3",
+    "PROFILE_ID": "B3",
+    "RUN_ID": "phase43-b3-w1-m2-q3",
+    "SCENARIO_ID": "B3_SENSITIVITY",
+    "SENSITIVITY_ONLY": "true",
+    "STANDBY_QUALIFY_SAMPLES": "3"
+  },
+  "vhdl_standard": "2002"
+}

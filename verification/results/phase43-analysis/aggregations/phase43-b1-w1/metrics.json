@@ -1,0 +1,459 @@
+{
+  "aggregation_status": "COMPLETE",
+  "metrics": {
+    "degraded_mode_duration": {
+      "eligibility": {},
+      "reason": "B1 has no degraded operating mode.",
+      "specification": "Section 3.8",
+      "status": "NOT_APPLICABLE",
+      "value": null
+    },
+    "detection_latency": {
+      "cycle_latency_summary": {
+        "count": 0,
+        "maximum": null,
+        "mean": null,
+        "median": null,
+        "minimum": null
+      },
+      "detected_event_count": 0,
+      "eligible_event_count": 3,
+      "event_latencies_detected_only": [],
+      "ineligible_events": [],
+      "specification": "Section 3.5; undetected events have no latency",
+      "status": "CALCULATED",
+      "transaction_latency_summary": {
+        "count": 0,
+        "maximum": null,
+        "mean": null,
+        "median": null,
+        "minimum": null
+      },
+      "undetected_event_count": 3,
+      "undetected_events": [
+        {
+          "activation": {
+            "cycle_index": 3,
+            "event_index": 5,
+            "fault_event_id": "FE000001",
+            "observation_id": "OB000005",
+            "transaction_index": 1
+          },
+          "activation_transaction": 1,
+          "fault_type": "DELAYED_VALIDITY",
+          "target_replica": "A"
+        },
+        {
+          "activation": {
+            "cycle_index": 9,
+            "event_index": 19,
+            "fault_event_id": "FE000002",
+            "observation_id": "OB000019",
+            "transaction_index": 3
+          },
+          "activation_transaction": 3,
+          "fault_type": "DELAYED_VALIDITY",
+          "target_replica": "A"
+        },
+        {
+          "activation": {
+            "cycle_index": 15,
+            "event_index": 33,
+            "fault_event_id": "FE000003",
+            "observation_id": "OB000033",
+            "transaction_index": 5
+          },
+          "activation_transaction": 5,
+          "fault_type": "DELAYED_VALIDITY",
+          "target_replica": "A"
+        }
+      ]
+    },
+    "false_isolation_count": {
+      "eligibility": {
+        "eligible_transactions": [],
+        "ineligible_transactions": [],
+        "target_by_transaction": {
+          "default": [],
+          "overrides": {}
+        }
+      },
+      "reason": "B1 has no diagnosis or isolation capability.",
+      "specification": "Section 3.4; eligibility Section 5.5 and 5.7",
+      "status": "NOT_APPLICABLE",
+      "value": null
+    },
+    "isolation_latency": {
+      "eligibility": {
+        "eligible_events": [],
+        "ineligible_events": []
+      },
+      "reason": "B1 has no isolation capability.",
+      "specification": "Section 3.6",
+      "status": "NOT_APPLICABLE",
+      "value": null
+    },
+    "model_service_availability": {
+      "correct_result_availability": {
+        "denominator": 6,
+        "numerator": 6,
+        "status": "CALCULATED",
+        "value": 1.0
+      },
+      "correct_result_transaction_indices": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "eligible_accepted_requests": 6,
+      "model_service_ratio": {
+        "denominator": 6,
+        "numerator": 6,
+        "status": "CALCULATED",
+        "value": 1.0
+      },
+      "reset_aborted_after_production": 0,
+      "reset_aborted_requests_excluded": 0,
+      "specification": "Section 3.11; denominator exclusions Section 5.3",
+      "status": "CALCULATED",
+      "valid_result_quality_counts": {
+        "DEGRADED": 0,
+        "INVALID": 0,
+        "NOMINAL": 6,
+        "RESERVED": 0
+      },
+      "valid_result_quality_ratios": {
+        "DEGRADED": {
+          "denominator": 6,
+          "numerator": 0,
+          "status": "CALCULATED",
+          "value": 0.0
+        },
+        "INVALID": {
+          "denominator": 6,
+          "numerator": 0,
+          "status": "CALCULATED",
+          "value": 0.0
+        },
+        "NOMINAL": {
+          "denominator": 6,
+          "numerator": 6,
+          "status": "CALCULATED",
+          "value": 1.0
+        },
+        "RESERVED": {
+          "denominator": 6,
+          "numerator": 0,
+          "status": "CALCULATED",
+          "value": 0.0
+        }
+      },
+      "valid_result_quality_transaction_indices": {
+        "DEGRADED": [],
+        "INVALID": [],
+        "NOMINAL": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "RESERVED": []
+      }
+    },
+    "output_masking_success": {
+      "denominator": 3,
+      "eligible_transactions": [
+        {
+          "data_matches_golden": true,
+          "request_sequence_id": "A001",
+          "reset_aborted": false,
+          "response_produced": true,
+          "response_production_cycle": "4",
+          "result_valid": "1",
+          "sequence_matches_request": true,
+          "success": true,
+          "transaction_index": 1
+        },
+        {
+          "data_matches_golden": true,
+          "request_sequence_id": "A003",
+          "reset_aborted": false,
+          "response_produced": true,
+          "response_production_cycle": "10",
+          "result_valid": "1",
+          "sequence_matches_request": true,
+          "success": true,
+          "transaction_index": 3
+        },
+        {
+          "data_matches_golden": true,
+          "request_sequence_id": "A005",
+          "reset_aborted": false,
+          "response_produced": true,
+          "response_production_cycle": "16",
+          "result_valid": "1",
+          "sequence_matches_request": true,
+          "success": true,
+          "transaction_index": 5
+        }
+      ],
+      "ineligible_transactions": [
+        {
+          "reason": "Clean restoration transaction is not a fault-affected masking opportunity.",
+          "transaction_index": 2
+        },
+        {
+          "reason": "Clean restoration transaction is not a fault-affected masking opportunity.",
+          "transaction_index": 4
+        },
+        {
+          "reason": "Clean restoration transaction is not a fault-affected masking opportunity.",
+          "transaction_index": 6
+        }
+      ],
+      "numerator": 3,
+      "specification": "Section 3.3; eligibility Section 5.4-5.5",
+      "status": "CALCULATED",
+      "value": 1.0
+    },
+    "response_completion": {
+      "eligible_accepted_requests": 6,
+      "eligible_transaction_indices": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "excluded_reset_aborted_transaction_indices": [],
+      "handshake_consumption_ratio": {
+        "denominator": 6,
+        "numerator": 6,
+        "status": "CALCULATED",
+        "value": 1.0
+      },
+      "handshaken_transaction_indices": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "produced_transaction_indices": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "production_ratio": {
+        "denominator": 6,
+        "numerator": 6,
+        "status": "CALCULATED",
+        "value": 1.0
+      },
+      "reset_aborted_after_production": 0,
+      "reset_aborted_requests_excluded": 0,
+      "specification": "Section 3.10; denominator exclusions Section 5.3",
+      "status": "CALCULATED"
+    },
+    "scenario_detection_rate": {
+      "denominator": 3,
+      "detected_events": [],
+      "eligible_events": [
+        {
+          "activation_transaction": 1,
+          "fault_type": "DELAYED_VALIDITY",
+          "target_replica": "A"
+        },
+        {
+          "activation_transaction": 3,
+          "fault_type": "DELAYED_VALIDITY",
+          "target_replica": "A"
+        },
+        {
+          "activation_transaction": 5,
+          "fault_type": "DELAYED_VALIDITY",
+          "target_replica": "A"
+        }
+      ],
+      "ineligible_events": [],
+      "numerator": 0,
+      "specification": "Section 3.2; eligibility Section 5.1",
+      "status": "CALCULATED",
+      "undetected_events": [
+        {
+          "activation": {
+            "cycle_index": 3,
+            "event_index": 5,
+            "fault_event_id": "FE000001",
+            "observation_id": "OB000005",
+            "transaction_index": 1
+          },
+          "activation_transaction": 1,
+          "fault_type": "DELAYED_VALIDITY",
+          "target_replica": "A"
+        },
+        {
+          "activation": {
+            "cycle_index": 9,
+            "event_index": 19,
+            "fault_event_id": "FE000002",
+            "observation_id": "OB000019",
+            "transaction_index": 3
+          },
+          "activation_transaction": 3,
+          "fault_type": "DELAYED_VALIDITY",
+          "target_replica": "A"
+        },
+        {
+          "activation": {
+            "cycle_index": 15,
+            "event_index": 33,
+            "fault_event_id": "FE000003",
+            "observation_id": "OB000033",
+            "transaction_index": 5
+          },
+          "activation_transaction": 5,
+          "fault_type": "DELAYED_VALIDITY",
+          "target_replica": "A"
+        }
+      ],
+      "value": 0.0
+    },
+    "standby_promotion_latency": {
+      "eligibility": {
+        "opportunities": []
+      },
+      "reason": "B1 has no standby or promotion capability.",
+      "specification": "Section 3.7",
+      "status": "NOT_APPLICABLE",
+      "value": null
+    },
+    "unsafe_valid_output_count": {
+      "data_mismatch_count": 0,
+      "data_mismatch_transaction_indices": [],
+      "sequence_mismatch_count": 0,
+      "sequence_mismatch_transaction_indices": [],
+      "specification": "Section 3.9",
+      "status": "CALCULATED",
+      "unsafe_transaction_indices": [],
+      "unsafe_valid_output_count": 0
+    }
+  },
+  "metrics_schema_version": "1.1",
+  "provenance": {
+    "aggregation_implementation": {
+      "aggregate_metrics_path": "verification/scripts/aggregate_metrics.py",
+      "aggregate_metrics_sha256": "ad3b05ae554c98e9cd33d3728410195467a33c8495f2fe8a5741037a8750e3b2",
+      "eligibility_manifest_id": "phase43-sensitivity-eligibility-v1",
+      "eligibility_manifest_path": "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/configs/phase43-eligibility-v1.json",
+      "eligibility_manifest_sha256": "84c15b66a03115057fcd15514071ff0bf9cc28bf9bff9c4ba0d150fd9ffc9e59",
+      "eligibility_source_basis": "testbench/integration/tb_b1_static_tmr.vhd; configs/phase43-sensitivity-matrix.yaml; MET-AVFT-001 Sections 2.1, 3, 5, and 6.",
+      "metric_aggregator_path": "verification/scripts/metric_aggregator.py",
+      "metric_aggregator_sha256": "9739b6380998d4d6fdbb997d49472b58f791060ea1a0f5d65f41c0d50aa216a1",
+      "metric_specification_path": "docs/verification/phase-4.2-metric-specification.md",
+      "metric_specification_sha256": "d6bd7499d2df34fa3a5daa4e248308a003fc9925b72d86afa32d667b7664e6a0",
+      "python_version": "3.12.3"
+    },
+    "original_evidence": {
+      "campaign_config_path": "campaign.yaml",
+      "campaign_config_sha256": "bf9a234da039b24197a5192a6667ef6fc0d5d74d1017e64f3822a135a011e36e",
+      "csv_sha256": {
+        "events.csv": "96059f81d03b12af20e4606b22e76d3daaad0404bfaa025c73f0e7765adedb11",
+        "replica_records.csv": "060ddac008127b9bbdf11071fd2827e0b6763762b7f9f9c4407b399360761279",
+        "transactions.csv": "948230d475bd396c4d190ac8347ca950d8a573c33cde9b6255434b079fc31cca"
+      },
+      "ghdl_argv": {
+        "compile": [
+          "ghdl",
+          "-a",
+          "--std=02",
+          "--workdir=/home/s-p-shaktivell-sunder/Documents/fault_tolerance/verification/results/phase43/phase43-b1-w1/ghdl_work",
+          "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/rtl/common/avft_types_pkg.vhd",
+          "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/rtl/channels/processing_replica.vhd",
+          "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/rtl/top/transaction_controller.vhd",
+          "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/rtl/voting/consensus_unit.vhd",
+          "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/testbench/integration/tb_record_fault_adapter.vhd",
+          "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/testbench/integration/tb_b1_static_tmr.vhd"
+        ],
+        "elaboration": [
+          "ghdl",
+          "-e",
+          "--std=02",
+          "--workdir=/home/s-p-shaktivell-sunder/Documents/fault_tolerance/verification/results/phase43/phase43-b1-w1/ghdl_work",
+          "tb_b1_static_tmr"
+        ],
+        "simulation": [
+          "ghdl",
+          "-r",
+          "--std=02",
+          "--workdir=/home/s-p-shaktivell-sunder/Documents/fault_tolerance/verification/results/phase43/phase43-b1-w1/ghdl_work",
+          "tb_b1_static_tmr",
+          "--assert-level=error",
+          "-gCAL_OFFSET=16",
+          "-gW=1",
+          "-gOUTPUT_DIRECTORY=/home/s-p-shaktivell-sunder/Documents/fault_tolerance/verification/results/phase43/phase43-b1-w1",
+          "-gRUN_ID=phase43-b1-w1",
+          "-gSCENARIO_ID=B1_W_SENSITIVITY",
+          "-gSENSITIVITY_ONLY=true"
+        ]
+      },
+      "git_commit": "e0cf091bfc795f5d581b2e5b64737fe44185fc5e",
+      "git_worktree_clean": true,
+      "profile_id": "B1",
+      "row_counts": {
+        "events.csv": 46,
+        "replica_records.csv": 18,
+        "transactions.csv": 6
+      },
+      "run_id": "phase43-b1-w1",
+      "run_metadata_sha256": "de12a3223dba08376d81eb503e89bfad00a74926e66593c6a4e65fd762bac38a",
+      "run_python_version": "3.12.3 (main, Aug 31 2026, 10:18:26) [GCC 13.3.0]",
+      "scenario_id": "B1_W_SENSITIVITY",
+      "validation_report_schema_version": "1.0",
+      "validation_report_sha256": "7727747a7f350beb960790f0f3de84dd61a3d60ab9a52f04091826eb3ef75a21"
+    }
+  },
+  "retained_artifacts": {
+    "eligibility_manifest": {
+      "path": "eligibility_manifest.json",
+      "sha256": "84c15b66a03115057fcd15514071ff0bf9cc28bf9bff9c4ba0d150fd9ffc9e59"
+    },
+    "validation_report": {
+      "path": "validation_report.json",
+      "sha256": "7727747a7f350beb960790f0f3de84dd61a3d60ab9a52f04091826eb3ef75a21"
+    }
+  },
+  "run": {
+    "campaign_config": {
+      "cal_offset": 16,
+      "parameters": {
+        "w": 1
+      },
+      "profile_id": "B1",
+      "scenario_id": "B1_W_SENSITIVITY",
+      "schema_version": 1,
+      "sensitivity_only": true
+    },
+    "campaign_config_sha256": "bf9a234da039b24197a5192a6667ef6fc0d5d74d1017e64f3822a135a011e36e",
+    "git_commit": "e0cf091bfc795f5d581b2e5b64737fe44185fc5e",
+    "git_worktree_clean": true,
+    "profile_id": "B1",
+    "python_version": "3.12.3 (main, Aug 31 2026, 10:18:26) [GCC 13.3.0]",
+    "run_id": "phase43-b1-w1",
+    "scenario_id": "B1_W_SENSITIVITY",
+    "simulator_name": "GHDL",
+    "simulator_version": "GHDL 4.1.0 (Ubuntu 4.1.0+dfsg-0ubuntu2.1) [Dunoon edition]\n Compiled with GNAT Version: 13.3.0\n static elaboration, mcode JIT code generator\nWritten by Tristan Gingold.\n\nCopyright (C) 2003 - 2024 Tristan Gingold.\nGHDL is free software, covered by the GNU General Public License.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
+    "top_entity": "tb_b1_static_tmr",
+    "vhdl_standard": "2002"
+  }
+}

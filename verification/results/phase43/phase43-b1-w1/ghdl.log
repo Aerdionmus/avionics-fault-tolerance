@@ -1,0 +1,23 @@
+
+===== ghdl-version =====
+argv: ["ghdl", "--version"]
+stdout:
+GHDL 4.1.0 (Ubuntu 4.1.0+dfsg-0ubuntu2.1) [Dunoon edition]
+ Compiled with GNAT Version: 13.3.0
+ static elaboration, mcode JIT code generator
+Written by Tristan Gingold.
+
+Copyright (C) 2003 - 2024 Tristan Gingold.
+GHDL is free software, covered by the GNU General Public License.  There is NO
+warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+===== compile =====
+argv: ["ghdl", "-a", "--std=02", "--workdir=/home/s-p-shaktivell-sunder/Documents/fault_tolerance/verification/results/phase43/phase43-b1-w1/ghdl_work", "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/rtl/common/avft_types_pkg.vhd", "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/rtl/channels/processing_replica.vhd", "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/rtl/top/transaction_controller.vhd", "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/rtl/voting/consensus_unit.vhd", "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/testbench/integration/tb_record_fault_adapter.vhd", "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/testbench/integration/tb_b1_static_tmr.vhd"]
+
+===== elaboration =====
+argv: ["ghdl", "-e", "--std=02", "--workdir=/home/s-p-shaktivell-sunder/Documents/fault_tolerance/verification/results/phase43/phase43-b1-w1/ghdl_work", "tb_b1_static_tmr"]
+
+===== run =====
+argv: ["ghdl", "-r", "--std=02", "--workdir=/home/s-p-shaktivell-sunder/Documents/fault_tolerance/verification/results/phase43/phase43-b1-w1/ghdl_work", "tb_b1_static_tmr", "--assert-level=error", "-gCAL_OFFSET=16", "-gW=1", "-gOUTPUT_DIRECTORY=/home/s-p-shaktivell-sunder/Documents/fault_tolerance/verification/results/phase43/phase43-b1-w1", "-gRUN_ID=phase43-b1-w1", "-gSCENARIO_ID=B1_W_SENSITIVITY", "-gSENSITIVITY_ONLY=true"]
+stdout:
+/home/s-p-shaktivell-sunder/Documents/fault_tolerance/testbench/integration/tb_b1_static_tmr.vhd:2020:9:@216ns:(report note): B1 STATIC TMR DIRECTED TESTS PASSED

@@ -380,6 +380,96 @@ class EvidenceValidatorTests(unittest.TestCase):
         self.addCleanup(self.temporary_directory.cleanup)
         self.root = Path(self.temporary_directory.name)
 
+    def test_accepts_recorded_paths_after_checkout_relocation(self) -> None:
+        run_directory = _make_run(self.root / "relocated", "B2")
+        metadata_path = run_directory / "run_metadata.json"
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+
+        recorded_run_directory = (
+            Path("/archived/checkout/verification/results/phase43")
+            / run_directory.name
+        )
+        recorded_work_directory = recorded_run_directory / "ghdl_work"
+
+        metadata["vhdl_generics"]["OUTPUT_DIRECTORY"] = str(
+            recorded_run_directory
+        )
+
+        for command_name in (
+            "compile_command",
+            "elaboration_command",
+            "run_command",
+        ):
+            metadata[command_name] = [
+                f"--workdir={recorded_work_directory}"
+                if argument.startswith("--workdir=")
+                else argument
+                for argument in metadata[command_name]
+            ]
+
+        metadata["run_command"] = [
+            f"-gOUTPUT_DIRECTORY={recorded_run_directory}"
+            if argument.startswith("-gOUTPUT_DIRECTORY=")
+            else argument
+            for argument in metadata["run_command"]
+        ]
+
+        metadata_path.write_text(
+            json.dumps(metadata, indent=2) + "\n",
+            encoding="utf-8",
+        )
+
+        report = validate_run(run_directory)
+        self.assertTrue(
+            report.valid,
+            [finding.as_dict() for finding in report.findings],
+        )
+
+    def test_rejects_inconsistent_or_nonisolated_work_directories(self) -> None:
+        for mutation in ("inconsistent-commands", "wrong-run-directory"):
+            with self.subTest(mutation=mutation):
+                run_directory = _make_run(
+                    self.root / mutation,
+                    "B2",
+                )
+                metadata_path = run_directory / "run_metadata.json"
+                metadata = json.loads(
+                    metadata_path.read_text(encoding="utf-8")
+                )
+
+                wrong_work_directory = Path(
+                    "/archived/checkout/other-run/ghdl_work"
+                )
+
+                command_names = (
+                    ("elaboration_command",)
+                    if mutation == "inconsistent-commands"
+                    else (
+                        "compile_command",
+                        "elaboration_command",
+                        "run_command",
+                    )
+                )
+
+                for command_name in command_names:
+                    metadata[command_name] = [
+                        f"--workdir={wrong_work_directory}"
+                        if argument.startswith("--workdir=")
+                        else argument
+                        for argument in metadata[command_name]
+                    ]
+
+                metadata_path.write_text(
+                    json.dumps(metadata, indent=2) + "\n",
+                    encoding="utf-8",
+                )
+
+                report = validate_run(run_directory)
+                self.assertIn(
+                    "metadata-command-workdir",
+                    {finding.code for finding in report.findings},
+                )
+
     def test_accepts_valid_synthetic_run_for_each_profile(self) -> None:
         for profile in ("B0", "B1", "B2", "B3"):
             with self.subTest(profile=profile):

@@ -1,0 +1,23 @@
+
+===== ghdl-version =====
+argv: ["ghdl", "--version"]
+stdout:
+GHDL 4.1.0 (Ubuntu 4.1.0+dfsg-0ubuntu2.1) [Dunoon edition]
+ Compiled with GNAT Version: 13.3.0
+ static elaboration, mcode JIT code generator
+Written by Tristan Gingold.
+
+Copyright (C) 2003 - 2024 Tristan Gingold.
+GHDL is free software, covered by the GNU General Public License.  There is NO
+warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+===== compile =====
+argv: ["ghdl", "-a", "--std=02", "--workdir=/home/s-p-shaktivell-sunder/Documents/fault_tolerance/verification/results/phase43/phase43-b2-w2-m1-r2/ghdl_work", "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/rtl/common/avft_types_pkg.vhd", "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/rtl/channels/processing_replica.vhd", "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/rtl/top/transaction_controller.vhd", "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/rtl/voting/active_set_voter.vhd", "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/rtl/monitoring/mismatch_monitor.vhd", "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/rtl/management/management_unit.vhd", "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/rtl/top/response_supervisor.vhd", "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/testbench/integration/tb_record_fault_adapter.vhd", "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/testbench/integration/tb_b2_diagnosis_isolation.vhd"]
+
+===== elaboration =====
+argv: ["ghdl", "-e", "--std=02", "--workdir=/home/s-p-shaktivell-sunder/Documents/fault_tolerance/verification/results/phase43/phase43-b2-w2-m1-r2/ghdl_work", "tb_b2_diagnosis_isolation"]
+
+===== run =====
+argv: ["ghdl", "-r", "--std=02", "--workdir=/home/s-p-shaktivell-sunder/Documents/fault_tolerance/verification/results/phase43/phase43-b2-w2-m1-r2/ghdl_work", "tb_b2_diagnosis_isolation", "--assert-level=error", "-gCAL_OFFSET=16", "-gW=2", "-gM=1", "-gOUTPUT_DIRECTORY=/home/s-p-shaktivell-sunder/Documents/fault_tolerance/verification/results/phase43/phase43-b2-w2-m1-r2", "-gRUN_ID=phase43-b2-w2-m1-r2", "-gSCENARIO_ID=B2_M_SENSITIVITY", "-gSENSITIVITY_ONLY=true"]
+stdout:
+/home/s-p-shaktivell-sunder/Documents/fault_tolerance/testbench/integration/tb_b2_diagnosis_isolation.vhd:3127:9:@1466ns:(report note): B2 DIAGNOSIS, ISOLATION, INITIAL-TRIPLEX OMISSION, STALE-SEQUENCE, AND ALL-DIFFERENT TESTS PASSED

@@ -645,10 +645,39 @@ def _validate_metadata(
     for field_name, expected_value in expected_params.items():
         require(metadata.get(field_name) == expected_value, "metadata-parameter", f"{field_name} disagrees with campaign.yaml")
 
+    recorded_vhdl_generics = metadata.get("vhdl_generics")
+    recorded_output_directory = (
+        recorded_vhdl_generics.get("OUTPUT_DIRECTORY")
+        if isinstance(recorded_vhdl_generics, dict)
+        else None
+    )
+    recorded_output_path = (
+        Path(recorded_output_directory)
+        if isinstance(recorded_output_directory, str)
+        else None
+    )
+    recorded_output_directory_valid = (
+        isinstance(run_id, str)
+        and recorded_output_path is not None
+        and recorded_output_path.is_absolute()
+        and recorded_output_path.name == run_id
+        and str(recorded_output_path) == recorded_output_directory
+        and not any(part in {".", ".."} for part in recorded_output_path.parts)
+    )
+    require(
+        recorded_output_directory_valid,
+        "metadata-generics-output-directory",
+        "OUTPUT_DIRECTORY must be a normalized absolute path ending in the recorded run_id",
+    )
+
     expected_generics = {
         "CAL_OFFSET": str(config.cal_offset),
         **{key: str(value) for key, value in config.vhdl_parameters().items()},
-        "OUTPUT_DIRECTORY": str(run_directory.resolve()),
+        "OUTPUT_DIRECTORY": (
+            recorded_output_directory
+            if recorded_output_directory_valid
+            else str(run_directory.resolve())
+        ),
         "RUN_ID": run_id if isinstance(run_id, str) else "",
         "SCENARIO_ID": config.scenario_id,
     }
@@ -705,7 +734,45 @@ def _validate_metadata(
             "metadata-source-closure",
             "compile_command does not match the audited harness source closure",
         )
-        workdir_argument = f"--workdir={run_directory.resolve() / 'ghdl_work'}"
+        command_workdirs = [
+            [arg for arg in command if arg.startswith("--workdir=")]
+            for command in (compile_command, elaboration_command, run_command)
+        ]
+        one_workdir_each = all(len(arguments) == 1 for arguments in command_workdirs)
+        same_workdir = (
+            one_workdir_each
+            and len({arguments[0] for arguments in command_workdirs}) == 1
+        )
+        recorded_workdir_argument = (
+            command_workdirs[0][0] if one_workdir_each else ""
+        )
+        recorded_workdir_value = recorded_workdir_argument.partition("=")[2]
+        recorded_workdir_path = (
+            Path(recorded_workdir_value) if recorded_workdir_value else None
+        )
+        recorded_workdir_valid = (
+            same_workdir
+            and recorded_workdir_path is not None
+            and recorded_workdir_path.is_absolute()
+            and recorded_workdir_path.name == "ghdl_work"
+            and recorded_output_path is not None
+            and recorded_workdir_path.parent == recorded_output_path
+            and str(recorded_workdir_path) == recorded_workdir_value
+            and not any(
+                part in {".", ".."} for part in recorded_workdir_path.parts
+            )
+        )
+        require(
+            recorded_workdir_valid,
+            "metadata-command-workdir",
+            "GHDL commands must use one consistent isolated absolute work directory under the recorded run directory",
+        )
+        workdir_argument = (
+            recorded_workdir_argument
+            if recorded_workdir_valid
+            else f"--workdir={run_directory.resolve() / 'ghdl_work'}"
+        )
+
         expected_compile = [
             metadata.get("simulator_executable"),
             "-a",
@@ -728,7 +795,7 @@ def _validate_metadata(
                 f"-g{name}={value}"
                 for name, value in config.vhdl_parameters().items()
             ],
-            f"-gOUTPUT_DIRECTORY={run_directory.resolve()}",
+            f"-gOUTPUT_DIRECTORY={expected_generics['OUTPUT_DIRECTORY']}",
             f"-gRUN_ID={run_id}",
         ]
         if config.profile_id == "B3":
@@ -755,7 +822,7 @@ def _validate_metadata(
             require("--std=02" in command, "metadata-command-standard", "GHDL command does not select VHDL-2002")
             workdirs = [arg for arg in command if arg.startswith("--workdir=")]
             require(
-                workdirs == [f"--workdir={run_directory.resolve() / 'ghdl_work'}"],
+                workdirs == [workdir_argument],
                 "metadata-command-workdir",
                 "GHDL command work directory is not isolated under this run",
             )

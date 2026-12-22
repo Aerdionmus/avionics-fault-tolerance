@@ -1,0 +1,788 @@
+{
+  "aggregation_status": "COMPLETE",
+  "metrics": {
+    "degraded_mode_duration": {
+      "cycle_sampling": {
+        "combined_mode_cycles": 20,
+        "counted_intervals": 84,
+        "final_partial_interval_excluded": true,
+        "mode_cycles": {
+          "DEGRADED_DUPLEX": 4,
+          "SPARE_QUALIFYING": 16
+        },
+        "reset_sampled_cycles_excluded": [
+          10,
+          20,
+          30,
+          32,
+          83
+        ]
+      },
+      "final_observed_mode": "TRIPLEX_NOMINAL",
+      "right_censored_at_run_end": false,
+      "specification": "Section 3.8; pre-close mode classifies transaction processing",
+      "status": "CALCULATED",
+      "transaction_sampling": {
+        "classified_transactions": [
+          {
+            "post_close_mode": "SPARE_QUALIFYING",
+            "pre_close_mode": "DEGRADED_DUPLEX",
+            "result_quality": "DEGRADED",
+            "transaction_index": 9
+          },
+          {
+            "post_close_mode": "SPARE_QUALIFYING",
+            "pre_close_mode": "SPARE_QUALIFYING",
+            "result_quality": "DEGRADED",
+            "transaction_index": 10
+          },
+          {
+            "post_close_mode": "SPARE_QUALIFYING",
+            "pre_close_mode": "SPARE_QUALIFYING",
+            "result_quality": "DEGRADED",
+            "transaction_index": 11
+          },
+          {
+            "post_close_mode": "SPARE_QUALIFYING",
+            "pre_close_mode": "SPARE_QUALIFYING",
+            "result_quality": "DEGRADED",
+            "transaction_index": 12
+          },
+          {
+            "post_close_mode": "TRIPLEX_RECOVERED",
+            "pre_close_mode": "SPARE_QUALIFYING",
+            "result_quality": "DEGRADED",
+            "transaction_index": 13
+          }
+        ],
+        "combined_mode_transactions": 5,
+        "mode_transactions": {
+          "DEGRADED_DUPLEX": 1,
+          "SPARE_QUALIFYING": 4
+        }
+      }
+    },
+    "detection_latency": {
+      "cycle_latency_summary": {
+        "count": 2,
+        "maximum": 2,
+        "mean": 2.0,
+        "median": 2.0,
+        "minimum": 2
+      },
+      "detected_event_count": 2,
+      "eligible_event_count": 3,
+      "event_latencies_detected_only": [
+        {
+          "activation": {
+            "cycle_index": 12,
+            "event_index": 26,
+            "fault_event_id": "FE000002",
+            "observation_id": "OB000026",
+            "transaction_index": 3
+          },
+          "activation_transaction": 3,
+          "cycle_latency": 2,
+          "detection": {
+            "cycle_index": 14,
+            "event_index": 31,
+            "fault_event_id": "FE000002",
+            "observation_id": "OB000031",
+            "transaction_index": 3
+          },
+          "fault_type": "DELAYED_VALIDITY",
+          "target_replica": "A",
+          "transaction_latency": 1
+        },
+        {
+          "activation": {
+            "cycle_index": 22,
+            "event_index": 50,
+            "fault_event_id": "FE000003",
+            "observation_id": "OB000050",
+            "transaction_index": 5
+          },
+          "activation_transaction": 5,
+          "cycle_latency": 2,
+          "detection": {
+            "cycle_index": 24,
+            "event_index": 54,
+            "fault_event_id": "FE000003",
+            "observation_id": "OB000054",
+            "transaction_index": 5
+          },
+          "fault_type": "DELAYED_VALIDITY",
+          "target_replica": "A",
+          "transaction_latency": 1
+        }
+      ],
+      "ineligible_events": [
+        {
+          "activation_transaction": 7,
+          "fault_type": "DATA_CORRUPTION",
+          "reason": "D VALID_SUPPRESSION overlaps this primary-Q active-replica episode.",
+          "target_replica": "A"
+        }
+      ],
+      "specification": "Section 3.5; undetected events have no latency",
+      "status": "CALCULATED",
+      "transaction_latency_summary": {
+        "count": 2,
+        "maximum": 1,
+        "mean": 1.0,
+        "median": 1.0,
+        "minimum": 1
+      },
+      "undetected_event_count": 1,
+      "undetected_events": [
+        {
+          "activation": {
+            "cycle_index": 2,
+            "event_index": 6,
+            "fault_event_id": "FE000001",
+            "observation_id": "OB000006",
+            "transaction_index": 1
+          },
+          "activation_transaction": 1,
+          "fault_type": "DELAYED_VALIDITY",
+          "target_replica": "A"
+        }
+      ]
+    },
+    "false_isolation_count": {
+      "by_transaction": [
+        {
+          "false_isolation_count": 0,
+          "false_isolation_mask": "0000",
+          "injected_target_mask": "0001",
+          "newly_isolated_mask": "0000",
+          "transaction_index": 1
+        },
+        {
+          "false_isolation_count": 0,
+          "false_isolation_mask": "0000",
+          "injected_target_mask": "0000",
+          "newly_isolated_mask": "0000",
+          "transaction_index": 2
+        },
+        {
+          "false_isolation_count": 0,
+          "false_isolation_mask": "0000",
+          "injected_target_mask": "0001",
+          "newly_isolated_mask": "0000",
+          "transaction_index": 3
+        },
+        {
+          "false_isolation_count": 0,
+          "false_isolation_mask": "0000",
+          "injected_target_mask": "0000",
+          "newly_isolated_mask": "0000",
+          "transaction_index": 4
+        },
+        {
+          "false_isolation_count": 0,
+          "false_isolation_mask": "0000",
+          "injected_target_mask": "0001",
+          "newly_isolated_mask": "0000",
+          "transaction_index": 5
+        },
+        {
+          "false_isolation_count": 0,
+          "false_isolation_mask": "0000",
+          "injected_target_mask": "0000",
+          "newly_isolated_mask": "0000",
+          "transaction_index": 6
+        }
+      ],
+      "eligible_transaction_count": 6,
+      "false_isolation_count": 0,
+      "ineligible_transactions": [
+        {
+          "reason": "D VALID_SUPPRESSION overlaps this active-replica M/Q-sensitivity episode.",
+          "transaction_index": 7
+        }
+      ],
+      "specification": "Section 3.4; eligibility Section 5.5 and 5.7",
+      "status": "CALCULATED"
+    },
+    "isolation_latency": {
+      "cycle_latency_summary": {
+        "count": 0,
+        "maximum": null,
+        "mean": null,
+        "median": null,
+        "minimum": null
+      },
+      "eligible_event_count": 2,
+      "event_latencies": [],
+      "ineligible_events": [
+        {
+          "activation_transaction": 1,
+          "fault_type": "DELAYED_VALIDITY",
+          "reason": "Adapted-valid assertion occurs before transaction close; this event is timely.",
+          "target_replica": "A"
+        },
+        {
+          "activation_transaction": 7,
+          "fault_type": "DATA_CORRUPTION",
+          "reason": "D VALID_SUPPRESSION overlaps this primary-Q active-replica episode.",
+          "target_replica": "A"
+        }
+      ],
+      "isolated_event_count": 0,
+      "not_isolated_events": [
+        {
+          "activation": {
+            "cycle_index": 12,
+            "event_index": 26,
+            "fault_event_id": "FE000002",
+            "observation_id": "OB000026",
+            "transaction_index": 3
+          },
+          "activation_transaction": 3,
+          "fault_type": "DELAYED_VALIDITY",
+          "target_replica": "A"
+        },
+        {
+          "activation": {
+            "cycle_index": 22,
+            "event_index": 50,
+            "fault_event_id": "FE000003",
+            "observation_id": "OB000050",
+            "transaction_index": 5
+          },
+          "activation_transaction": 5,
+          "fault_type": "DELAYED_VALIDITY",
+          "target_replica": "A"
+        }
+      ],
+      "specification": "Section 3.6",
+      "status": "CALCULATED",
+      "transaction_latency_summary": {
+        "count": 0,
+        "maximum": null,
+        "mean": null,
+        "median": null,
+        "minimum": null
+      }
+    },
+    "model_service_availability": {
+      "correct_result_availability": {
+        "denominator": 18,
+        "numerator": 18,
+        "status": "CALCULATED",
+        "value": 1.0
+      },
+      "correct_result_transaction_indices": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18
+      ],
+      "eligible_accepted_requests": 18,
+      "model_service_ratio": {
+        "denominator": 18,
+        "numerator": 18,
+        "status": "CALCULATED",
+        "value": 1.0
+      },
+      "reset_aborted_after_production": 0,
+      "reset_aborted_requests_excluded": 0,
+      "specification": "Section 3.11; denominator exclusions Section 5.3",
+      "status": "CALCULATED",
+      "valid_result_quality_counts": {
+        "DEGRADED": 6,
+        "INVALID": 0,
+        "NOMINAL": 12,
+        "RESERVED": 0
+      },
+      "valid_result_quality_ratios": {
+        "DEGRADED": {
+          "denominator": 18,
+          "numerator": 6,
+          "status": "CALCULATED",
+          "value": 0.3333333333333333
+        },
+        "INVALID": {
+          "denominator": 18,
+          "numerator": 0,
+          "status": "CALCULATED",
+          "value": 0.0
+        },
+        "NOMINAL": {
+          "denominator": 18,
+          "numerator": 12,
+          "status": "CALCULATED",
+          "value": 0.6666666666666666
+        },
+        "RESERVED": {
+          "denominator": 18,
+          "numerator": 0,
+          "status": "CALCULATED",
+          "value": 0.0
+        }
+      },
+      "valid_result_quality_transaction_indices": {
+        "DEGRADED": [
+          8,
+          9,
+          10,
+          11,
+          12,
+          13
+        ],
+        "INVALID": [],
+        "NOMINAL": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          14,
+          15,
+          16,
+          17,
+          18
+        ],
+        "RESERVED": []
+      }
+    },
+    "output_masking_success": {
+      "denominator": 3,
+      "eligible_transactions": [
+        {
+          "data_matches_golden": true,
+          "request_sequence_id": "8101",
+          "reset_aborted": false,
+          "response_produced": true,
+          "response_production_cycle": "4",
+          "result_valid": "1",
+          "sequence_matches_request": true,
+          "success": true,
+          "transaction_index": 1
+        },
+        {
+          "data_matches_golden": true,
+          "request_sequence_id": "8102",
+          "reset_aborted": false,
+          "response_produced": true,
+          "response_production_cycle": "14",
+          "result_valid": "1",
+          "sequence_matches_request": true,
+          "success": true,
+          "transaction_index": 3
+        },
+        {
+          "data_matches_golden": true,
+          "request_sequence_id": "8103",
+          "reset_aborted": false,
+          "response_produced": true,
+          "response_production_cycle": "24",
+          "result_valid": "1",
+          "sequence_matches_request": true,
+          "success": true,
+          "transaction_index": 5
+        }
+      ],
+      "ineligible_transactions": [
+        {
+          "reason": "D VALID_SUPPRESSION makes this M/Q-sensitivity transaction a multi-fault case outside the single-fault masking claim.",
+          "transaction_index": 7
+        }
+      ],
+      "numerator": 3,
+      "specification": "Section 3.3; eligibility Section 5.4-5.5",
+      "status": "CALCULATED",
+      "value": 1.0
+    },
+    "response_completion": {
+      "eligible_accepted_requests": 18,
+      "eligible_transaction_indices": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18
+      ],
+      "excluded_reset_aborted_transaction_indices": [],
+      "handshake_consumption_ratio": {
+        "denominator": 18,
+        "numerator": 18,
+        "status": "CALCULATED",
+        "value": 1.0
+      },
+      "handshaken_transaction_indices": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18
+      ],
+      "produced_transaction_indices": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18
+      ],
+      "production_ratio": {
+        "denominator": 18,
+        "numerator": 18,
+        "status": "CALCULATED",
+        "value": 1.0
+      },
+      "reset_aborted_after_production": 0,
+      "reset_aborted_requests_excluded": 0,
+      "specification": "Section 3.10; denominator exclusions Section 5.3",
+      "status": "CALCULATED"
+    },
+    "scenario_detection_rate": {
+      "denominator": 3,
+      "detected_events": [
+        {
+          "activation": {
+            "cycle_index": 12,
+            "event_index": 26,
+            "fault_event_id": "FE000002",
+            "observation_id": "OB000026",
+            "transaction_index": 3
+          },
+          "activation_transaction": 3,
+          "detection": {
+            "cycle_index": 14,
+            "event_index": 31,
+            "fault_event_id": "FE000002",
+            "observation_id": "OB000031",
+            "transaction_index": 3
+          },
+          "fault_type": "DELAYED_VALIDITY",
+          "target_replica": "A",
+          "transaction_index": 3
+        },
+        {
+          "activation": {
+            "cycle_index": 22,
+            "event_index": 50,
+            "fault_event_id": "FE000003",
+            "observation_id": "OB000050",
+            "transaction_index": 5
+          },
+          "activation_transaction": 5,
+          "detection": {
+            "cycle_index": 24,
+            "event_index": 54,
+            "fault_event_id": "FE000003",
+            "observation_id": "OB000054",
+            "transaction_index": 5
+          },
+          "fault_type": "DELAYED_VALIDITY",
+          "target_replica": "A",
+          "transaction_index": 5
+        }
+      ],
+      "eligible_events": [
+        {
+          "activation_transaction": 1,
+          "fault_type": "DELAYED_VALIDITY",
+          "target_replica": "A"
+        },
+        {
+          "activation_transaction": 3,
+          "fault_type": "DELAYED_VALIDITY",
+          "target_replica": "A"
+        },
+        {
+          "activation_transaction": 5,
+          "fault_type": "DELAYED_VALIDITY",
+          "target_replica": "A"
+        }
+      ],
+      "ineligible_events": [
+        {
+          "activation_transaction": 7,
+          "fault_type": "DATA_CORRUPTION",
+          "reason": "D VALID_SUPPRESSION overlaps this primary-Q active-replica episode.",
+          "target_replica": "A"
+        }
+      ],
+      "numerator": 2,
+      "specification": "Section 3.2; eligibility Section 5.1",
+      "status": "CALCULATED",
+      "undetected_events": [
+        {
+          "activation": {
+            "cycle_index": 2,
+            "event_index": 6,
+            "fault_event_id": "FE000001",
+            "observation_id": "OB000006",
+            "transaction_index": 1
+          },
+          "activation_transaction": 1,
+          "fault_type": "DELAYED_VALIDITY",
+          "target_replica": "A"
+        }
+      ],
+      "value": 0.6666666666666666
+    },
+    "standby_promotion_latency": {
+      "opportunities": [
+        {
+          "accepted_transaction_latency": 5,
+          "cycle_latency": 20,
+          "isolation": {
+            "cycle_index": 41,
+            "event_index": 103,
+            "fault_event_id": "FE000004",
+            "observation_id": "OB000095",
+            "transaction_index": 8
+          },
+          "isolation_transaction": 8,
+          "promotion": {
+            "cycle_index": 61,
+            "event_index": 147,
+            "fault_event_id": "FE000004",
+            "observation_id": "OB000132",
+            "transaction_index": 13
+          },
+          "qualification_attempt_count": 5,
+          "qualification_attempt_transaction_indices": [
+            9,
+            10,
+            11,
+            12,
+            13
+          ],
+          "reset_sample_cycle": 83,
+          "successful_qualifying_transaction_count": 1,
+          "successful_qualifying_transaction_indices": [
+            13
+          ],
+          "target_replica": "A"
+        }
+      ],
+      "opportunity_count": 1,
+      "promotion_count": 1,
+      "promotion_latencies": [
+        {
+          "accepted_transaction_latency": 5,
+          "cycle_latency": 20,
+          "isolation": {
+            "cycle_index": 41,
+            "event_index": 103,
+            "fault_event_id": "FE000004",
+            "observation_id": "OB000095",
+            "transaction_index": 8
+          },
+          "isolation_transaction": 8,
+          "promotion": {
+            "cycle_index": 61,
+            "event_index": 147,
+            "fault_event_id": "FE000004",
+            "observation_id": "OB000132",
+            "transaction_index": 13
+          },
+          "qualification_attempt_count": 5,
+          "qualification_attempt_transaction_indices": [
+            9,
+            10,
+            11,
+            12,
+            13
+          ],
+          "reset_sample_cycle": 83,
+          "successful_qualifying_transaction_count": 1,
+          "successful_qualifying_transaction_indices": [
+            13
+          ],
+          "target_replica": "A"
+        }
+      ],
+      "qualification_attempt_count": 5,
+      "specification": "Section 3.7",
+      "status": "CALCULATED",
+      "successful_qualifying_transaction_count": 1
+    },
+    "unsafe_valid_output_count": {
+      "data_mismatch_count": 0,
+      "data_mismatch_transaction_indices": [],
+      "sequence_mismatch_count": 0,
+      "sequence_mismatch_transaction_indices": [],
+      "specification": "Section 3.9",
+      "status": "CALCULATED",
+      "unsafe_transaction_indices": [],
+      "unsafe_valid_output_count": 0
+    }
+  },
+  "metrics_schema_version": "1.1",
+  "provenance": {
+    "aggregation_implementation": {
+      "aggregate_metrics_path": "verification/scripts/aggregate_metrics.py",
+      "aggregate_metrics_sha256": "ad3b05ae554c98e9cd33d3728410195467a33c8495f2fe8a5741037a8750e3b2",
+      "eligibility_manifest_id": "phase43-sensitivity-eligibility-v1",
+      "eligibility_manifest_path": "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/configs/phase43-eligibility-v1.json",
+      "eligibility_manifest_sha256": "84c15b66a03115057fcd15514071ff0bf9cc28bf9bff9c4ba0d150fd9ffc9e59",
+      "eligibility_source_basis": "testbench/integration/tb_avft_core.vhd; configs/phase43-sensitivity-matrix.yaml; MET-AVFT-001 Sections 2.1, 3, 5, and 6.",
+      "metric_aggregator_path": "verification/scripts/metric_aggregator.py",
+      "metric_aggregator_sha256": "9739b6380998d4d6fdbb997d49472b58f791060ea1a0f5d65f41c0d50aa216a1",
+      "metric_specification_path": "docs/verification/phase-4.2-metric-specification.md",
+      "metric_specification_sha256": "d6bd7499d2df34fa3a5daa4e248308a003fc9925b72d86afa32d667b7664e6a0",
+      "python_version": "3.12.3"
+    },
+    "original_evidence": {
+      "campaign_config_path": "campaign.yaml",
+      "campaign_config_sha256": "bf9a234da039b24197a5192a6667ef6fc0d5d74d1017e64f3822a135a011e36e",
+      "csv_sha256": {
+        "events.csv": "f09e28a43bae44fb31a85433e226622ff48cc47fc08d6f20d964c6a7cf8bf99a",
+        "replica_records.csv": "3916d4efa97afe9c1fa0b1cc0e1f905a3b02f69549a46220e51499b8cf06a603",
+        "transactions.csv": "e3b0a9435709b38e1f1f1795cd0919c12504622446ea07f5f5c45af6cea193e3"
+      },
+      "ghdl_argv": {
+        "compile": [
+          "ghdl",
+          "-a",
+          "--std=02",
+          "--workdir=/home/s-p-shaktivell-sunder/Documents/fault_tolerance/verification/results/phase43/phase43-b3-w2-m2-q1/ghdl_work",
+          "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/rtl/common/avft_types_pkg.vhd",
+          "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/rtl/channels/processing_replica.vhd",
+          "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/rtl/top/transaction_controller.vhd",
+          "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/rtl/voting/active_set_voter.vhd",
+          "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/rtl/monitoring/mismatch_monitor.vhd",
+          "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/rtl/management/management_unit.vhd",
+          "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/rtl/recovery/standby_qualifier.vhd",
+          "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/rtl/top/response_supervisor.vhd",
+          "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/rtl/top/avft_core.vhd",
+          "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/testbench/integration/tb_record_fault_adapter.vhd",
+          "/home/s-p-shaktivell-sunder/Documents/fault_tolerance/testbench/integration/tb_avft_core.vhd"
+        ],
+        "elaboration": [
+          "ghdl",
+          "-e",
+          "--std=02",
+          "--workdir=/home/s-p-shaktivell-sunder/Documents/fault_tolerance/verification/results/phase43/phase43-b3-w2-m2-q1/ghdl_work",
+          "tb_avft_core"
+        ],
+        "simulation": [
+          "ghdl",
+          "-r",
+          "--std=02",
+          "--workdir=/home/s-p-shaktivell-sunder/Documents/fault_tolerance/verification/results/phase43/phase43-b3-w2-m2-q1/ghdl_work",
+          "tb_avft_core",
+          "--assert-level=error",
+          "-gCAL_OFFSET=16",
+          "-gLANE_RESPONSE_TIMEOUT_CYCLES=2",
+          "-gMISMATCH_PERSISTENCE=2",
+          "-gSTANDBY_QUALIFY_SAMPLES=1",
+          "-gOUTPUT_DIRECTORY=/home/s-p-shaktivell-sunder/Documents/fault_tolerance/verification/results/phase43/phase43-b3-w2-m2-q1",
+          "-gRUN_ID=phase43-b3-w2-m2-q1",
+          "-gPROFILE_ID=B3",
+          "-gSCENARIO_ID=B3_SENSITIVITY",
+          "-gSENSITIVITY_ONLY=true"
+        ]
+      },
+      "git_commit": "e0cf091bfc795f5d581b2e5b64737fe44185fc5e",
+      "git_worktree_clean": true,
+      "profile_id": "B3",
+      "row_counts": {
+        "events.csv": 189,
+        "replica_records.csv": 72,
+        "transactions.csv": 18
+      },
+      "run_id": "phase43-b3-w2-m2-q1",
+      "run_metadata_sha256": "411efb134215e3fe48dd8ce44bca64547b80fc3b305cc4b17b5ed97e9ba9e66a",
+      "run_python_version": "3.12.3 (main, Aug 31 2026, 10:18:26) [GCC 13.3.0]",
+      "scenario_id": "B3_SENSITIVITY",
+      "validation_report_schema_version": "1.0",
+      "validation_report_sha256": "67bb16c39d9fa0e78628efb95784c54fb4df2555f0ee31fe774e17f29f25eb5b"
+    }
+  },
+  "retained_artifacts": {
+    "eligibility_manifest": {
+      "path": "eligibility_manifest.json",
+      "sha256": "84c15b66a03115057fcd15514071ff0bf9cc28bf9bff9c4ba0d150fd9ffc9e59"
+    },
+    "validation_report": {
+      "path": "validation_report.json",
+      "sha256": "67bb16c39d9fa0e78628efb95784c54fb4df2555f0ee31fe774e17f29f25eb5b"
+    }
+  },
+  "run": {
+    "campaign_config": {
+      "cal_offset": 16,
+      "parameters": {
+        "lane_response_timeout_cycles": 2,
+        "mismatch_persistence": 2,
+        "standby_qualify_samples": 1
+      },
+      "profile_id": "B3",
+      "scenario_id": "B3_SENSITIVITY",
+      "schema_version": 1,
+      "sensitivity_only": true
+    },
+    "campaign_config_sha256": "bf9a234da039b24197a5192a6667ef6fc0d5d74d1017e64f3822a135a011e36e",
+    "git_commit": "e0cf091bfc795f5d581b2e5b64737fe44185fc5e",
+    "git_worktree_clean": true,
+    "profile_id": "B3",
+    "python_version": "3.12.3 (main, Aug 31 2026, 10:18:26) [GCC 13.3.0]",
+    "run_id": "phase43-b3-w2-m2-q1",
+    "scenario_id": "B3_SENSITIVITY",
+    "simulator_name": "GHDL",
+    "simulator_version": "GHDL 4.1.0 (Ubuntu 4.1.0+dfsg-0ubuntu2.1) [Dunoon edition]\n Compiled with GNAT Version: 13.3.0\n static elaboration, mcode JIT code generator\nWritten by Tristan Gingold.\n\nCopyright (C) 2003 - 2024 Tristan Gingold.\nGHDL is free software, covered by the GNU General Public License.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
+    "top_entity": "tb_avft_core",
+    "vhdl_standard": "2002"
+  }
+}

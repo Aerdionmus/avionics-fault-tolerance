@@ -1,0 +1,88 @@
+schema_version: 1
+sensitivity_only: true
+cal_offset: 16
+profiles:
+  B1:
+    scenario_id: B1_W_SENSITIVITY
+    runs:
+      - entry_id: B1-W1
+        run_id: phase43-b1-w1
+        parameters: {w: 1}
+      - entry_id: B1-W2
+        run_id: phase43-b1-w2-r2
+        parameters: {w: 2}
+      - entry_id: B1-W3
+        run_id: phase43-b1-w3
+        parameters: {w: 3}
+  B2:
+    scenario_id: B2_M_SENSITIVITY
+    runs:
+      - entry_id: B2-W1-M2
+        run_id: phase43-b2-w1-m2
+        parameters: {w: 1, m: 2}
+      - entry_id: B2-W2-M2
+        run_id: phase43-b2-w2-m2
+        parameters: {w: 2, m: 2}
+      - entry_id: B2-W3-M2
+        run_id: phase43-b2-w3-m2
+        parameters: {w: 3, m: 2}
+      - entry_id: B2-W2-M1
+        run_id: phase43-b2-w2-m1-r2
+        parameters: {w: 2, m: 1}
+      - entry_id: B2-W2-M3
+        run_id: phase43-b2-w2-m3
+        parameters: {w: 2, m: 3}
+      - entry_id: B2-W2-M4
+        run_id: phase43-b2-w2-m4
+        parameters: {w: 2, m: 4}
+  B3:
+    scenario_id: B3_SENSITIVITY
+    runs:
+      - entry_id: B3-W1-M2-Q3
+        run_id: phase43-b3-w1-m2-q3
+        parameters:
+          lane_response_timeout_cycles: 1
+          mismatch_persistence: 2
+          standby_qualify_samples: 3
+      - entry_id: B3-W2-M2-Q3
+        run_id: phase43-b3-w2-m2-q3
+        parameters:
+          lane_response_timeout_cycles: 2
+          mismatch_persistence: 2
+          standby_qualify_samples: 3
+      - entry_id: B3-W3-M2-Q3
+        run_id: phase43-b3-w3-m2-q3
+        parameters:
+          lane_response_timeout_cycles: 3
+          mismatch_persistence: 2
+          standby_qualify_samples: 3
+      - entry_id: B3-W2-M1-Q3
+        run_id: phase43-b3-w2-m1-q3
+        parameters:
+          lane_response_timeout_cycles: 2
+          mismatch_persistence: 1
+          standby_qualify_samples: 3
+      - entry_id: B3-W2-M3-Q3
+        run_id: phase43-b3-w2-m3-q3
+        parameters:
+          lane_response_timeout_cycles: 2
+          mismatch_persistence: 3
+          standby_qualify_samples: 3
+      - entry_id: B3-W2-M4-Q3
+        run_id: phase43-b3-w2-m4-q3
+        parameters:
+          lane_response_timeout_cycles: 2
+          mismatch_persistence: 4
+          standby_qualify_samples: 3
+      - entry_id: B3-W2-M2-Q1
+        run_id: phase43-b3-w2-m2-q1
+        parameters:
+          lane_response_timeout_cycles: 2
+          mismatch_persistence: 2
+          standby_qualify_samples: 1
+      - entry_id: B3-W2-M2-Q5
+        run_id: phase43-b3-w2-m2-q5
+        parameters:
+          lane_response_timeout_cycles: 2
+          mismatch_persistence: 2
+          standby_qualify_samples: 5
